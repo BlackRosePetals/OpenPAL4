@@ -1,5 +1,6 @@
 package org.pal4.port;
 
+import android.content.pm.PackageInstaller;
 import java.net.URL;
 
 public final class AndroidUpdateSourceContract {
@@ -124,7 +125,51 @@ public final class AndroidUpdateSourceContract {
             throw new AssertionError("Android update history range or fallback");
     }
 
+    private static void installPermission() {
+        InstallPermission gate = new InstallPermission();
+        if (gate.returned(true, -1, true) != InstallPermission.Next.IGNORE ||
+                !gate.begin() || gate.begin() || !gate.pending())
+            throw new AssertionError("only an explicit request may start one settings trip");
+        if (gate.returned(false, -1, true) != InstallPermission.Next.EXPLAIN || gate.pending() ||
+                gate.returned(true, -1, true) != InstallPermission.Next.IGNORE)
+            throw new AssertionError("denial must not start a download or reopen settings");
+        if (!gate.begin() || gate.returned(true, -1, true) != InstallPermission.Next.DOWNLOAD ||
+                gate.returned(true, -1, true) != InstallPermission.Next.IGNORE)
+            throw new AssertionError("grant should start one download");
+        gate.begin();
+        if (gate.returned(true, 42, true) != InstallPermission.Next.COMMIT ||
+                gate.returned(true, 42, true) != InstallPermission.Next.IGNORE)
+            throw new AssertionError("reuse a verified session once");
+        gate.begin();
+        if (gate.returned(true, -1, false) != InstallPermission.Next.RECHECK)
+            throw new AssertionError("missing version after process recreation");
+    }
+
+    private static void installFailures() {
+        String rejected = "INSTALL_FAILED_ABORTED: User rejected permissions";
+        String aborted = InstallFailure.reason(PackageInstaller.STATUS_FAILURE_ABORTED, null);
+        if (!aborted.contains("安装确认") || !aborted.contains("「安装」") ||
+                !aborted.equals(InstallFailure.reason(PackageInstaller.STATUS_FAILURE_ABORTED, rejected)) ||
+                !aborted.equals(InstallFailure.reason(PackageInstaller.STATUS_FAILURE, rejected)) ||
+                !aborted.equals(InstallFailure.reason(PackageInstaller.STATUS_FAILURE, "User rejected permissions")))
+            throw new AssertionError("installer cancellation should explain system confirmation");
+        if (!InstallFailure.PERMISSION.contains("安装未知应用") || !InstallFailure.PERMISSION.contains("开源仙剑4") ||
+                !InstallFailure.PERMISSION.contains("返回") || !InstallFailure.MANUAL.contains("不要卸载"))
+            throw new AssertionError("missing permission or save protection instructions");
+        if (!InstallFailure.reason(PackageInstaller.STATUS_FAILURE_STORAGE, rejected).contains("空间") ||
+                !InstallFailure.reason(PackageInstaller.STATUS_FAILURE_BLOCKED, null).contains("限制") ||
+                !InstallFailure.reason(PackageInstaller.STATUS_FAILURE_CONFLICT, null).contains("冲突") ||
+                !InstallFailure.reason(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE, null).contains("不兼容") ||
+                !InstallFailure.reason(PackageInstaller.STATUS_FAILURE_INVALID, null).contains("重新下载"))
+            throw new AssertionError("specific installer status must take priority over vendor details");
+        String fallback = InstallFailure.reason(999, "vendor failure: /data/app/private.apk");
+        if (!fallback.contains("重试") || !fallback.equals(InstallFailure.reason(999, null)))
+            throw new AssertionError("unexpected raw installer detail");
+    }
+
     public static void main(String[] args) throws Exception {
+        installPermission();
+        installFailures();
         history();
         // Android SDK android.jar contains JNI/JSON stubs, not a native library.
         // Run with --native when pal4_launcher is available on java.library.path.

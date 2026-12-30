@@ -1,4 +1,5 @@
 #include "ui/game/dialog.h"
+#include "ui/game/save_warning.h"
 #include "core/effects/frame_deferred.h"
 #include "launch_options.h"
 #include "async_player_log.h"
@@ -479,9 +480,23 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             if(!failureReported)host.ReportRuntimeFailure(message);
             failureReported=true;
         };
+        struct SettingsUnavailable {};
+        const auto warnPlayer=[&](const char* message){
+            if(!o.hidden)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING,"PAL4",message,window);
+        };
         try{
             host.PrepareSaveRoot(o.save_root,o.data.parent_path());
-            global=std::make_unique<ChapterSdlGlobalState>(o.save_root,h.trace);
+            try {
+                global=std::make_unique<ChapterSdlGlobalState>(o.save_root,h.trace);
+            } catch(const fs::filesystem_error& error) {
+                h.trace<<"settings read or backup failed code="<<error.code().value()<<std::endl;
+                throw SettingsUnavailable{};
+            }
+            if(const auto& backup=global->SettingsRecoveryBackup()){
+                const auto message="设置文件 pal4.set 已损坏，已备份为 "+backup->filename().string()+
+                    "，本次使用默认设置。游戏存档未改动。";
+                warnPlayer(message.c_str());
+            }
             global->BindHost(h);
             ChapterStorySynchronizer story_sync(global->Snapshot(),[&h]()->std::span<const std::int32_t>{
                 return h.game?std::span<const std::int32_t>(h.game_globals):std::span<const std::int32_t>{};
@@ -1126,26 +1141,80 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             };
             const auto reportDatabaseError=[&](const DatabaseRecordError& error){
                 h.trace<<"database request rejected: "<<error.what()<<std::endl;
-                if(!o.hidden){
-                    const auto message=std::string("无法读取 database.cpk 中的 Pal4db.db，请检查游戏数据或模组。\n")+error.what();
-                    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"PAL4",message.c_str(),window);
+                warnPlayer("无法读取游戏数据库 database.cpk。请检查游戏数据是否完整，或停用相关模组后重试。");
+                if(!menu){
+                    StopGame(h);
+                    menu=createMenu();playMenuMusic();
                 }
-                if(!menu){menu=createMenu();playMenuMusic();}
+            };
+            // Once the old scene has retired, a late failure restoring an actor
+            // or scene must return to a usable slot picker, not exit the player.
+            const auto reopenLoadList=[&](std::int32_t slot,const char* message){
+                started=false;retainedSceneFrame=false;loading.reset();
+                menu=createMenu();menu->MoveSelection(0);playMenuMusic();
+                try{
+                    openTitleLoadList(slot);
+                    rmlViews.ShowLoadFailure(message);
+                }catch(const std::exception&){
+                    h.trace<<"title load warning unavailable slot="<<slot<<std::endl;
+                    if(!o.hidden)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING,"PAL4",message,window);
+                }
+            };
+            const auto loadSelectedSlot=[&](std::int32_t slot,bool startup=false){
+                bool restored=false;
+                const auto rejectLoad=[&](const std::exception& error,const char* message){
+                    h.trace<<"save load failed slot="<<slot<<" stage="<<(restored?"media":"load")
+                           <<" error="<<error.what()<<std::endl;
+                    // LoadChapterSave retires a partial session itself.
+                    if(restored)StopGame(h);
+                    reopenLoadList(slot,message);
+                };
+                try{
+                    LoadChapterSave(h,o.save_root,slot);
+                    restored=true;
+                    if(startup)seedTestSession();
+                    media=createMedia();
+                    started=true;
+                    return true;
+                }catch(const SaveValidationError& error){
+                    rejectLoad(error,SaveIssueWarning(error.issue));
+                }catch(const DatabaseRecordError& error){
+                    rejectLoad(error,kDatabaseUnavailable);
+                }catch(const std::exception& error){
+                    rejectLoad(error,restored?"游戏媒体初始化失败，请重试。":kSaveInvalidData);
+                }
+                return false;
             };
             try{
                 if(o.continue_background){
                     menu.reset();
+                    const auto rejectResume=[&](const std::exception& error,const char* message){
+                        h.trace<<"background resume failed: "<<error.what()<<std::endl;
+                        StopGame(h);
+                        reopenLoadList(0,message);
+                        if(o.hidden)result=5;
+                    };
                     try {
                         h.recovery->Load(h,o.save_root);
                         media=createMedia();started=true;
+                    } catch(const DatabaseRecordError& error) {
+                        rejectResume(error,kDatabaseUnavailable);
+                    } catch(const SaveValidationError& error) {
+                        rejectResume(error,SaveIssueWarning(error.issue));
                     } catch(const std::exception& error) {
-                        h.trace<<"background resume failed: "<<error.what()<<std::endl;
-                        StopGame(h);menu=createMenu();menu->MoveSelection(0);playMenuMusic();
-                        if(o.hidden)result=5;
+                        rejectResume(error,"后台进度恢复失败。请尝试读取手动存档或恢复备份。");
                     }
                 }
                 else if(o.start){menu_audio.reset();menu.reset();BeginNewGame(h);seedTestSession();media=createMedia();started=true;}
-                else if(o.load_slot>=0){menu_audio.reset();menu.reset();LoadChapterSave(h,o.save_root,o.load_slot);seedTestSession();media=createMedia();started=true;
+                else if(o.load_slot>=0){
+                    menu_audio.reset();menu.reset();
+                    // Unattended fixture failures must still fail the test,
+                    // not wait indefinitely at an interactive warning.
+                    if(o.hidden){
+                        LoadChapterSave(h,o.save_root,o.load_slot);seedTestSession();media=createMedia();started=true;
+                    }else (void)loadSelectedSlot(o.load_slot,true);
+                }
+                if(started && o.load_slot>=0 && !o.start && !o.continue_background){
                     if(o.test_loaded_story>=0 && h.game_globals[0]!=o.test_loaded_story)
                         throw std::logic_error("test checkpoint does not match the required story node");
                     if(o.test_m01_dragon_grass){
@@ -3243,12 +3312,20 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 }
                 if(rmlSystem && rmlSystem->Active())if(const auto slot=rmlSystemViews->TakeLoadRequest()){
                     // Validate the entire saved snapshot before retiring the live session.
-                    const auto database=ReadGameplayDatabasePackage(h.game_data);
-                    const auto playerData=ReadOriginalPlayerData(database);
                     try {
+                        const auto database=ReadGameplayDatabasePackage(h.game_data);
+                        const auto playerData=ReadOriginalPlayerData(database);
                         (void)ReadGameSaveSnapshot(o.save_root,*slot,database.properties,playerData.equipment);
+                    } catch(const SaveValidationError& error) {
+                        h.trace<<"System load rejected slot="<<*slot<<" error="<<error.what()<<std::endl;
+                        rmlSystemViews->ShowSaveWarning(SaveIssueWarning(error.issue));
+                        continue;
+                    } catch(const DatabaseRecordError& error) {
+                        h.trace<<"System load database error: "<<error.what()<<std::endl;
+                        rmlSystemViews->ShowSaveWarning(kDatabaseUnavailable);
+                        continue;
                     } catch(const std::exception& error) {
-                        // Only preflight is recoverable: the current session still owns all its views.
+                        // Validation failed before teardown: keep this game playable.
                         h.trace<<"System load rejected slot="<<*slot<<" error="<<error.what()<<std::endl;
                         rmlSystemViews->ShowLoadFailure();
                         continue;
@@ -3259,7 +3336,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     if(systemBackground)systemBackground->CloseEquipmentPreview();
                     if(rmlPoetry)rmlPoetry->Close();rmlPoetry.reset();
                     closeShopFoundry();StopGame(h);rmlCombatBootstrap.reset();rmlCombatFactory.reset();vulkanGameOver.reset();media.reset();
-                    LoadChapterSave(h,o.save_root,*slot);media=createMedia();retainedSceneFrame=false;
+                    retainedSceneFrame=false;
+                    if(!loadSelectedSlot(*slot)){previous=report=Ticks();continue;}
                     h.trace<<"System loaded slot="<<*slot<<std::endl;
                     if(o.test_system_load){if(*slot!=o.load_slot)throw std::runtime_error("test System loaded an unexpected slot");testSystemLoadDone=true;}
                     previous=report=Ticks();
@@ -4411,35 +4489,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                             if(titleLoadInputDriver)observedTitleLoadSlot=request->slot;
                             menu_audio.reset();menu.reset();
                             logoPresentation.reset();
-                            // LoadChapterSave validates the whole archive and retires a
-                            // partially restored session itself. Only media setup can
-                            // fail after it hands a live session back to the title.
-                            bool restored=false;
-                            const auto rejectLoad=[&](const std::exception& error,const char* message){
-                                h.trace<<"save load failed slot="<<request->slot
-                                       <<" stage="<<(restored?"media":"load")<<" error="<<error.what()<<std::endl;
-                                if(restored)StopGame(h);
-                                loading.reset();
-                                menu=createMenu();
-                                playMenuMusic();
-                                try{
-                                    openTitleLoadList(request->slot);
-                                    rmlViews.ShowLoadFailure(message);
-                                }catch(const std::exception&){
-                                    h.trace<<"title load warning unavailable slot="<<request->slot<<std::endl;
-                                    if(!o.hidden)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING,"PAL4",message,window);
-                                }
-                            };
-                            try{
-                                LoadChapterSave(h,o.save_root,request->slot);
-                                restored=true;
-                                media=createMedia();
-                                started=true;
-                            }catch(const DatabaseRecordError& error){
-                                rejectLoad(error,"无法读取游戏数据库，请检查游戏数据或模组。");
-                            }catch(const std::exception& error){
-                                rejectLoad(error,restored?"游戏媒体初始化失败，请重试。":"读档失败，请重试或选择其他存档。");
-                            }
+                            (void)loadSelectedSlot(request->slot);
                         }
                     }
                 }else if(started){
@@ -5513,6 +5563,13 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     SDL_Delay(10);
                     previous=Ticks();
                     continue;
+                }catch(const DatabaseRecordError& error){
+                    // A required resource vanished outside a retryable menu
+                    // action. Retire normally rather than faulting every frame.
+                    h.trace<<"required game database unavailable: "<<error.what()<<std::endl;
+                    warnPlayer("无法继续读取 database.cpk。请检查游戏数据或模组后重新启动游戏。");
+                    if(o.hidden)result=5;
+                    running=false;
                 }catch(const std::exception& error){
                     reportFailure(error.what());
                     h.trace<<"first_runtime_failure="<<error.what()<<std::endl;
@@ -5682,6 +5739,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             closeShopFoundry();StopGame(h);
             rmlCombatBootstrap.reset();rmlCombatFactory.reset();vulkanGameOver.reset();
             media.reset();
+        }catch(const SettingsUnavailable&){
+            warnPlayer("无法读取或备份游戏设置。请检查存储权限和可用空间后重试，原文件未覆盖。");
+            if(o.hidden)result=5;
         }catch(const std::exception& e){
             reportFailure(e.what());
             h.trace<<"fatal="<<e.what()<<std::endl;std::cerr<<e.what()<<'\n';result=4;

@@ -41,5 +41,5 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       port: ios
-      release_notes: "更新「仙剑四 OPEN」冰蓝云纹图标。请沿用原自签工具和签名身份覆盖安装，不要卸载旧版。"
+      release_notes: "修复淮南王陵台阶追击和多队引怪进战异常，改善读档、设置损坏、菜单和音效稳定性。请沿用原自签工具和签名身份覆盖安装，不要卸载旧版。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}

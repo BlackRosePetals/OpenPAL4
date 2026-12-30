@@ -129,8 +129,8 @@ void CombatActorStartMotion::Update(std::uint32_t a,std::uint32_t flags,std::sou
     }catch(const std::out_of_range& e){throw std::out_of_range(std::string(e.what())+" during motion update actor="+std::to_string(a));}
 }
 std::uint32_t CombatActorStartMotion::ActorImage(std::uint32_t a,std::source_location caller)const{return impl_->Image(a,caller);}
-std::uint32_t CombatActorStartMotion::RetirementImage(std::uint32_t a)const{
-    if(!impl_->registry.Contains(a) || a>(0xffffffffu-Impl::base)/Impl::stride)throw std::out_of_range("Combat retirement actor image");
+std::uint32_t CombatActorStartMotion::RegisteredImage(std::uint32_t a)const{
+    if(!impl_->registry.Contains(a) || a>(0xffffffffu-Impl::base)/Impl::stride)throw std::out_of_range("Combat registered actor image");
     return Impl::base+a*Impl::stride;
 }
 std::array<float,3> CombatActorStartMotion::FormationPosition(std::uint32_t a,std::source_location caller)const{

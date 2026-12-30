@@ -25,6 +25,34 @@ struct CaptureState {
 
 // Do not send arbitrary exception text: it can include local paths or game data.
 const char *FailureKind(std::string_view error) noexcept {
+    // These labels describe the observed exception, not its underlying cause.
+    // Standard-library messages are deliberately not attributed to game subsystems.
+    if (error == "invalid map<K, T> key" || error == "map::at:  key not found" || error == "map::at")
+        return "map at missing key";
+    if (error == "invalid unordered_map<K, T> key" || error == "unordered_map::at: key not found" ||
+        error == "unordered_map::at") return "unordered map at missing key";
+    if (error.starts_with("OpenAL operation failed: alGenSources AL_OUT_OF_MEMORY "))
+        return "OpenAL source allocation out of memory";
+    if (error.starts_with("OpenAL operation failed: alGenSources ")) return "OpenAL source allocation";
+    if (error == "Combat EAST_F zero requires skill cleanup") return "Combat EAST_F cleanup";
+    if (error == "Combat game property is outside the live model state: CA_RAGE" ||
+        error == "Combat script binding has no live model field: CA_RAGE" ||
+        error == "Combat script binding is outside the live model state: CA_RAGE" ||
+        error == "Combat script binding mutation is not bound: CA_RAGE") return "Combat CA_RAGE binding";
+    if (error == "Combat script binding has no live model field: EAST_F" ||
+        error == "Combat script binding is outside the live model state: EAST_F" ||
+        error == "Combat script binding mutation is not bound: EAST_F") return "Combat EAST_F binding";
+    if (error == "invalid Combat current stat" || error == "invalid Combat Player current stat" ||
+        error == "invalid Combat monster current stat" || error == "unsupported Combat Player current-stat update" ||
+        error == "unsupported Combat monster current-stat update") return "Combat current stat";
+    if (error == "invalid or truncated CP936 lead" || error == "invalid CP936 trail" ||
+        error == "unmapped CP936 pair" || error == "Unicode character is not representable in CP936")
+        return "CP936 conversion";
+    if (error == "original jump danger script unavailable" || error == "jump reset requires the original jump owner" ||
+        error == "jump actor resource unavailable" || error == "jump actor sphere unavailable" ||
+        error == "jump preview renderer is unavailable" || error == "jump audio retired" ||
+        error == "jump scene spatial listener is not bound" || error == "jump landing spatial sample owner is not bound" ||
+        error == "jump could not queue original danger script") return "jump runtime";
     if (error == "missing generated UI resource: sprites.txt") return "missing UI sprites.txt";
     if (error.starts_with("missing generated UI resource:")) return "missing UI resource";
     if (error.starts_with("invalid generated UI catalog:")) return "invalid UI catalog";

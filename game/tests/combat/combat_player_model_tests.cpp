@@ -9,12 +9,12 @@ using namespace pal4::portable;
 namespace {
 void Check(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 struct Events final:ICombatLiveStatEvents {
-    std::int32_t previous{},requested{},old_state{-1},new_state{-1}; unsigned count{},alive{};
+    std::int32_t previous{},requested{},old_state{-1},new_state{-1}; unsigned count{},alive{},expected_index{7u};
     void MirrorCurrentStat4(std::int32_t) override {throw std::logic_error("unexpected level mirror");}
     void HealthStateChanged(std::int32_t old,std::int32_t current) override {old_state=old;new_state=current;}
     void BecameAlive() override {++alive;}
     void CurrentStatChanged(std::uint32_t index,std::int32_t old,std::int32_t value) override {
-        Check(index==7,"unexpected current-stat event");previous=old;requested=value;++count;
+        Check(index==expected_index,"unexpected current-stat event");previous=old;requested=value;++count;
     }
 };
 struct CacheLifecycle final:ICombatModelLifecycle {
@@ -200,6 +200,26 @@ int main(int argc,char** argv) {
             Check(combat.AddCurrentStat(7,-1)==old-1 && events.count==1 && events.previous==old && events.requested==old-1,"Player HP event mismatch");
             Check(player.progress.hp==old,"Combat mutation changed Scene player");
             Check(combat.ActorState().current[58]==static_cast<std::uint32_t>(old-1) && player.combat_source.State().current[58]==static_cast<std::uint32_t>(old),"Player actor state is not independently owned");
+            // Player +44h accepts all ten extended integer fields, including the
+            // three slots cleared by 9107/9108 even when the target is a Player.
+            for(const auto slot:{0u,1u,2u,6u}){
+                events.expected_index=slot;
+                const auto before=events.count;
+                const auto initial=combat.CurrentStat(slot);
+                const auto base=combat.IndexedStat(slot);
+                const auto requested=initial==37 ? 38 : 37;
+                Check(combat.SetCurrentStat(slot,requested)==requested && events.count==before+1 &&
+                      events.previous==initial && events.requested==requested,"extended Player set event");
+                Check(combat.SetCurrentStat(slot,requested)==requested && events.count==before+1,
+                      "unchanged extended Player field emitted an event");
+                Check(combat.AddCurrentStat(slot,-40)==requested-40 && events.count==before+2 &&
+                      events.previous==requested && events.requested==requested-40 &&
+                      combat.CurrentStat(slot)==requested-40 && combat.IndexedStat(slot)==base,
+                      "extended Player delta was clamped or changed the base field");
+            }
+            const auto before_invalid=events.count;
+            Check(combat.SetCurrentStat(10u,1)==10 && combat.AddCurrentStat(11u,2)==11 &&
+                  events.count==before_invalid,"invalid extended write did not return its index without dispatch");
             bool rejected=false;try{(void)combat.CurrentStat(10);}catch(const std::out_of_range&){rejected=true;}
             Check(rejected,"invalid Player source field accepted");
             player.equipment[0]=0;player.progress.hp=0;player.progress.dead=true;

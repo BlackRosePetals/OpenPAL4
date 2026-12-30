@@ -38,8 +38,8 @@ const char* AlErrorName(ALenum error){
     default:return "unknown";
     }
 }
-void CheckAl(const char* operation, std::size_t voices, VoiceKey key={}, std::string_view member={}){
-    const auto error=alGetError();
+void CheckAl(const char* operation, std::size_t voices, VoiceKey key={}, std::string_view member={},
+             ALenum error=alGetError()){
     if(error==AL_NO_ERROR)return;
     std::ostringstream message;
     message<<"OpenAL operation failed: "<<operation<<" "<<AlErrorName(error)
@@ -125,11 +125,29 @@ void OpenAlSound3d::Execute(const Sound3dCommand& c){
     if(c.kind==Sound3dCommandKind::play){
         Require(c.generation && c.handle && found==p.voices.end() && Finite(c.position) && std::isfinite(c.min_distance) && std::isfinite(c.max_distance) && c.min_distance>=0 && c.max_distance>=0,"invalid OpenAL voice");
         const auto pcm=Decode(c.bytes);Impl::Voice v;v.member=c.member;
+        // The combat pump may enqueue a whole burst before its next Poll.
+        // Retry only if completed voices freed slots. Never steal a paused
+        // or playing source; like a null Miles handle this fails one play.
+        const auto acquire=[&]{
+            alGenSources(1,&v.source);
+            const auto error=alGetError();
+            if(error==AL_OUT_OF_MEMORY)return false;
+            CheckAl("alGenSources",p.voices.size(),key,c.member,error);
+            return true;
+        };
+        check("before alGenSources");
+        if(!acquire()){
+            const auto before=p.voices.size();
+            Poll();
+            if(p.voices.size()==before || !acquire()){
+                p.result(c.generation,c.handle,"failed");
+                return;
+            }
+        }
         try{alGenBuffers(1,&v.buffer);check("alGenBuffers");
             if(c.loops){v.repeat=std::make_unique<detail::PcmRepeat>(pcm.data,c.loops,pcm.format==AL_FORMAT_MONO16?2:1);p.buffer_callback(v.buffer,pcm.format,pcm.rate,&Impl::Fill,v.repeat.get());}
             else alBufferData(v.buffer,pcm.format,pcm.data.data(),static_cast<ALsizei>(pcm.data.size()),pcm.rate);
             check(c.loops?"alBufferCallbackSOFT":"alBufferData");
-            alGenSources(1,&v.source);check("alGenSources");
             alSourcei(v.source,AL_BUFFER,static_cast<ALint>(v.buffer));check("alSourcei(buffer)");
             alSourcei(v.source,AL_LOOPING,c.loops==0?AL_TRUE:AL_FALSE);check("alSourcei(looping)");
             alSource3f(v.source,AL_POSITION,c.position[0],c.position[1],c.position[2]);check("alSource3f(position)");

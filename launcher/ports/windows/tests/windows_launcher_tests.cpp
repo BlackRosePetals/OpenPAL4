@@ -353,6 +353,36 @@ int main(int argc, char **argv) {
             throw std::runtime_error("unsafe runtime report");
         fs::remove(pending->file);
     }
+    {
+        // Exercise the real persisted record and payload, not just the classifier.
+        const struct { const char *error; const char *category; } cases[] = {
+            {"invalid map<K, T> key", "map at missing key"},
+            {"map::at:  key not found", "map at missing key"},
+            {"invalid unordered_map<K, T> key", "unordered map at missing key"},
+            {"unordered_map::at: key not found", "unordered map at missing key"},
+            {"OpenAL operation failed: alGenSources AL_OUT_OF_MEMORY (0xA005) voices=256 member=C:/private/voice.wav", "OpenAL source allocation out of memory"},
+            {"OpenAL operation failed: alGenSources AL_INVALID_VALUE (0xA003) voices=1", "OpenAL source allocation"},
+            {"Combat script binding mutation is not bound: CA_RAGE", "Combat CA_RAGE binding"},
+            {"Combat EAST_F zero requires skill cleanup", "Combat EAST_F cleanup"},
+            {"unsupported Combat Player current-stat update", "Combat current stat"},
+            {"invalid CP936 trail", "CP936 conversion"},
+            {"jump landing spatial sample owner is not bound", "jump runtime"},
+            {"map::at private C:/private/save", "other"},
+            {"unrecognized private C:/private/save", "other"},
+        };
+        for (const auto &item : cases) {
+            CrashCapture capture(true, "1.2.3", root);
+            capture.RuntimeFailure(item.error, true);
+            capture.RuntimeFailure("missing generated UI resource: sprites.txt", false);
+            const auto pending = FindCrash(root);
+            const auto expected = std::string("runtime (exit 4): ") + item.category;
+            if (!pending || pending->body.find(expected) == std::string::npos ||
+                pending->body.find("private") != std::string::npos ||
+                pending->body.find("sprites.txt") != std::string::npos)
+                throw std::runtime_error("crash classification, redaction or first-error retention failed");
+            fs::remove(pending->file);
+        }
+    }
     for (auto file : {"ui.cpk", "database.cpk", "2d.cpk"})
         fs::remove(root / file);
     fs::remove(root / "PALActor.cpk");

@@ -6,6 +6,8 @@
 #include "core/combat/combat_property_chain.h"
 #include "core/combat/combat_monster_state_events.h"
 #include "core/combat/combat_actor_effect_owner.h"
+#include "core/combat/combat_actor_start_factory.h"
+#include "core/combat/combat_system_manager_events.h"
 #include "core/effects/effect_playback.h"
 #include "core/combat/combat_model_binding.h"
 #include "core/effects/effect_document.h"
@@ -281,6 +283,53 @@ int main(int argc,char** argv) {
             EffectObjectCounts objects;
             EffectPlayback playback([](auto)->EffectPlan{throw std::logic_error("unexpected 3040 effect");},
                                     textures,particle_random,particles,objects);
+            // M07: merging several field groups can put a marked monster behind
+            // all six occupied slots. It is prepared but never gets slot setup.
+            {
+                struct Schedule final : ICombatSchedulingContext {
+                    std::uint32_t TargetId() const override {return 2518;}
+                    void SetState(std::uint32_t) override {}
+                    std::uint32_t CombatState() const override {return 1;}
+                    void TouchSkillSystem() override {}
+                    void TouchGlobalSystem() override {}
+                } schedule;
+                CombatActorRegistry actors;
+                NativeScriptEventRouter events;
+                ObjectMemory memory;
+                CombatActorEffectOwner attachments(actors,playback,events,memory);
+                struct Host final : ICombatActorStartHost {
+                    CombatActorEffectOwner* owner{};
+                    void ValidateReady() override {}
+                    IActorManagerEffectSetupRuntime& Effects(std::uint32_t actor,std::uint32_t image) override {
+                        return owner->Setup(actor,image);
+                    }
+                    CombatActorEffectOwner* SkillEffects() noexcept override {return owner;}
+                } host;
+                host.owner=&attachments;
+                CombatSystemManagerEvents manager(actors,events,schedule);
+                CombatActorStartFactory factory(skill_system,random,players,host);
+                auto services=factory.Create(actors,events,manager,schedule);
+                CombatMonsterModel reserve(combat,2518,6u);
+                const auto actor=actors.Register(reserve);
+                auto retire=[&]{
+                    factory.PrepareRetirement();
+                    factory.RetireMonster(reserve,actor);
+                    attachments.RetireAll();
+                    actors.Unregister(actor);
+                };
+                try {
+                    services->PrepareMonster(reserve,actor);
+                    services->ApplyMonsterEntrySkill(actor,17020u);
+                    Check(reserve.Slot()==6u && !reserve.HasModelChild() &&
+                          HasSkill(reserve.Skills(),17020,actor),
+                          "incense reserve must receive its own skill without taking a stage slot");
+                } catch(const std::exception& e) {
+                    std::cerr<<"reserve incense: "<<e.what()<<std::endl;
+                    retire();
+                    throw;
+                }
+                retire();
+            }
             // Synthetic motion images can fall inside the system allocator's
             // address range. Place the first tree header (after the 4-byte nil)
             // on each field touched by the attachment and retirement facades.
@@ -293,7 +342,12 @@ int main(int argc,char** argv) {
                     CombatActorEffectOwner effects(actors,playback,router,memory);
                     auto& cleanup=effects.Cleanup(actor,image);
                     const auto head=cleanup.ReadWord(image+840u);
-                    Check(cleanup.ReadWord(head)==head && cleanup.ReadWord(head+4u)==cleanup.NilNode()
+                    // Exercise the first retirement step before inspecting the
+                    // header. An aliased +808/+848 looks like a live node and
+                    // used to send a foreign handle to ResetDynamicEffect.
+                    const auto first=cleanup.ReadWord(head);
+                    if(first!=head)cleanup.ResetDynamicEffect(first+16u);
+                    Check(first==head && cleanup.ReadWord(head+4u)==cleanup.NilNode()
                           && cleanup.ReadWord(head+8u)==head && cleanup.ReadWord(image+848u)==0u,
                           "empty dynamic tree aliased a motion field");
                     cleanup.WriteWord(head,head);
@@ -588,6 +642,41 @@ int main(int argc,char** argv) {
                 execution.CleanupActorSkills(id);
             }
             reserves.Unregister(id);
+        }
+        // 搜囊探宝 / 凌空摘星 against a Player. Both callbacks invoke +44h
+        // even for empty loot slots. Seed 3 rolls 386, 499 (mod 1000).
+        for(const auto stunt:{5507,5508}){
+            const auto saved=random;
+            const auto& lingsha=players.Slots()[1];
+            StatEvents caster_events,target_events;
+            CombatPlayerModel caster(lingsha,{},lingsha.role.Text("RA_MODEL"),caster_events);
+            CombatPlayerModel target(player,{},player.role.Text("RA_MODEL"),target_events);
+            CombatActorRegistry actors;
+            const auto source=actors.Register(caster);
+            const auto recipient=actors.Register(target);
+            {
+                CombatSkillExecution execution(skill_system,actors,router,random);
+                const auto skill=std::get<std::uint32_t>(*combat.stunt.at(stunt).Find("ATTACHED_SKILL"));
+                unsigned hits=0;
+                execution.BindSkillDamage([&](auto,auto record,auto from,auto to){
+                    Check(skill_system.ReadSkillWord(record)==7401u && from==source && to==recipient,
+                          "7408 changed the damage followup");
+                    ++hits;
+                });
+                for(auto slot:{0u,1u,2u})target.SetIndexedStat(slot,17);
+                random.Seed(3u);
+                const auto draws=execution.RandomDraws();
+                execution.TriggerSkillForTarget(source,skill,recipient);
+                execution.UnbindSkillDamage();
+                Check(execution.RandomDraws()==draws+2u && hits==(stunt==5508 ? 1u : 0u),
+                      "original loot callback chain changed");
+                for(auto slot:{0u,1u,2u})
+                    Check(target.CurrentStat(slot)==0 && target.IndexedStat(slot)==0,
+                          "9107/9108 did not clear both current and base Player loot slots");
+            }
+            actors.Unregister(recipient);
+            actors.Unregister(source);
+            random=saved;
         }
         {
             StatEvents dynamic_monster_events,dynamic_player_events;

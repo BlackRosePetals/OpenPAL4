@@ -53,6 +53,55 @@ struct StringAllocationHost:IScriptServices {
         return {true,false};
     }
 };
+void CheckStringFailureContext() {
+    auto module=std::make_shared<CsbModule>();
+    CsbFunction call;call.name="Main";call.result.token=69;call.stack_slots=1;
+    call.instructions={{0,0,2,8,123456789u}, // corrupt argument, not a string
+                       {8,8,97,8,static_cast<std::uint32_t>(-154)},{16,16,13,6,0}};
+    module->functions.push_back(std::move(call));
+    ScriptGlobals globals{};
+    StringAllocationHost host;
+    CsbExecution execution(module,"Main",globals,host);
+    Check(execution.Execute()==ScriptState::failed && !host.calls);
+    const auto& error=execution.Error();
+    Check(error.find("instruction 1: legacy string reference required")!=std::string::npos &&
+          error.find("opcode=97 service=154 prior_opcode=2 cell=number")!=std::string::npos &&
+          error.find("123456789")==std::string::npos,"CSB type failure must identify the operation without argument data");
+}
+void CheckQ01OpeningStrings(std::shared_ptr<const CsbModule> module) {
+    struct Host final : IScriptServices {
+        ScriptImmediateState immediate;
+        unsigned wj_calls{}, dialogue_calls{};
+        std::uint32_t ImmediateMode() const override { return immediate.Current(); }
+        ScriptResponse Invoke(const ScriptCall& call) override {
+            if (call.system_id == 55) immediate.Begin();
+            else if (call.system_id == 56) immediate.End();
+            if (call.system_id == 133) {
+                if (call.arguments == std::vector<ScriptValue>{std::string("WJ001"), std::int32_t{1}})
+                    ++wj_calls;
+                return {std::int32_t{1}, false};
+            }
+            if (call.system_id == 240) {
+                Check(call.arguments.size() == 2 &&
+                      std::holds_alternative<std::string>(call.arguments[0]) &&
+                      std::holds_alternative<std::string>(call.arguments[1]),
+                      "Q01 dialogue arguments are not strings");
+                ++dialogue_calls;
+            }
+            if (call.system_id == 287 || call.system_id == 288) return {std::int32_t{1}, false};
+            return {};
+        }
+    } host;
+    ScriptGlobals globals{}; globals[0] = 10100;
+    CsbExecution execution(module, "func2001", globals, host, DecodeGbk);
+    for (unsigned step = 0; step < 1000 && host.dialogue_calls < 2; ++step) {
+        const auto state = execution.Execute(100000, ScriptRunMode::original_steps);
+        if (state == ScriptState::failed) throw std::runtime_error(execution.Error());
+        if (state == ScriptState::finished) break;
+    }
+    Check(host.wj_calls >= 2 && host.dialogue_calls >= 2,
+          "Q01 opening did not pass both WJ001 calls and original dialogue");
+}
 void CheckIntegerConversionOpcode(std::uint8_t opcode,std::uint32_t input,std::int32_t expected) {
     auto module=std::make_shared<CsbModule>();CsbFunction function;
     function.name="Main";function.result.token=69;
@@ -269,6 +318,11 @@ void CheckModuleInitialization() {
 }
 int main(int argc,char** argv){
     try {
+        if(argc==3 && std::string_view(argv[2])=="--q01-opening") {
+            std::ifstream input(argv[1],std::ios::binary);PackageReader package(input);
+            CheckQ01OpeningStrings(std::make_shared<const CsbModule>(ReadCsb(package.Read("Q01.csb"))));
+            std::cout<<"original Q01 opening string calls passed at story 10100\n";return 0;
+        }
         if(argc==3 && std::string_view(argv[2])=="--q06-walk") {
             std::ifstream input(argv[1],std::ios::binary);PackageReader package(input);
             CheckQ06Walk(std::make_shared<const CsbModule>(ReadCsb(package.Read("Q06.csb"))));
@@ -355,6 +409,7 @@ int main(int argc,char** argv){
         CheckQ06Distance(0.f,std::nullopt);
         CheckQ06Distance(-0.f,std::bit_cast<float>(0x7f800000u));
         CheckStringConcatOperandOrder();
+        CheckStringFailureContext();
         CheckDoubleCameraPitchExpression(29.5f,22.5f);
         CheckDoubleCameraPitchExpression(3.25f,-3.75f);
         CheckIndexedJumpOpcode(0u,111);

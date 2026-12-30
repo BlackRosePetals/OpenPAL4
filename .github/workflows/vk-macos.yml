@@ -31,5 +31,5 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       port: macos
-      release_notes: "更新「仙剑四 OPEN」冰蓝云纹图标。小尺寸图标加大主字、简化纹饰。请按本机芯片类型选择安装包。"
+      release_notes: "修复淮南王陵台阶追击和多队引怪进战异常，改善读档、设置损坏、菜单和音效稳定性。请按本机芯片类型选择安装包。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}

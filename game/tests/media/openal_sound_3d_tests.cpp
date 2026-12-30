@@ -13,8 +13,54 @@ void Check(bool ok){if(!ok)throw std::runtime_error("OpenAL sound contract faile
 std::vector<std::uint8_t> Wave(){return {'R','I','F','F',38,0,0,0,'W','A','V','E',
     'f','m','t',' ',16,0,0,0,1,0,1,0,0x40,0x1f,0,0,0x40,0x1f,0,0,1,0,8,0,
     'd','a','t','a',2,0,0,0,128,128};}
+void SourcePressure(){
+    Sound3dServices sound(9,[](std::string_view){return Wave();});
+    std::vector<std::uint32_t> completed,failed;
+    OpenAlSound3d backend(OpenAlDistanceModel::none,[&](auto generation,auto handle,std::string_view event){
+        Check(generation==9 && sound.Event(generation,handle,event));
+        Check(event=="completed" || event=="failed");
+        (event=="completed"?completed:failed).push_back(handle);
+    },{48000,2});
+    auto drain=[&]{while(auto command=sound.TakeCommand())backend.Execute(*command);};
+    auto play=[&](unsigned loops){return sound.Play("gamedata\\PALSound\\step.wav",{0,0,-1},loops,100,1);};
+    auto* device=alcGetContextsDevice(alcGetCurrentContext());
+    ALCint mono{},stereo{};
+    alcGetIntegerv(device,ALC_MONO_SOURCES,1,&mono);
+    alcGetIntegerv(device,ALC_STEREO_SOURCES,1,&stereo);
+    const auto capacity=mono+stereo;
+    Check(alcGetError(device)==ALC_NO_ERROR && capacity>=3);
+
+    // The combat pump drains a burst before polling. Loopback advances only
+    // when rendered, so even the final short sample still occupies a source.
+    std::vector<std::uint32_t> loops;
+    for(int i=0;i<capacity-1;++i)loops.push_back(play(0));
+    Check(sound.Suspend(loops.front()));
+    const auto brief=play(1);
+    const auto overflow=play(1);
+    Check(sound.SetPosition(overflow,{1,2,3}));
+    drain();
+    Check(failed==std::vector{overflow} && completed.empty() && !sound.Exists(overflow));
+    Check(sound.Exists(loops.front()) && !sound.IsPlaying(loops.front()) && sound.IsPlaying(brief));
+
+    // The short sample is now stopped but not polled. Reclaim it for the
+    // next request, without stealing the paused voice or any live loop.
+    std::array<std::int16_t,8192> output{};
+    backend.RenderLoopback(output.data(),4096);
+    const auto replacement=play(0);
+    drain();
+    Check(completed==std::vector{brief} && failed.size()==1 && sound.IsPlaying(replacement));
+    Check(sound.Resume(loops.front()));
+    for(auto handle:loops)Check(sound.Stop(handle));
+    Check(sound.Stop(replacement));
+    drain();backend.Poll();
+    Check(completed.size()==1 && failed.size()==1);
+    std::vector<ALuint> sources(capacity);
+    alGenSources(capacity,sources.data());Check(alGetError()==AL_NO_ERROR);
+    alDeleteSources(capacity,sources.data());Check(alGetError()==AL_NO_ERROR);
+}
 }
 int main(){
+    SourcePressure();
     const std::vector<std::uint8_t> sample{1,2,3,4,5,6};
     detail::PcmRepeat repeat(sample,3,2);std::array<std::uint8_t,20> output{};
     Check(repeat.Read(output.data(),4)==4);
@@ -33,23 +79,6 @@ int main(){
     command.kind=Sound3dCommandKind::play;command.loops=2;backend.Execute(command);
     for(unsigned i=0;i<200 && !completed;++i){std::this_thread::sleep_for(std::chrono::milliseconds(5));backend.Poll();}
     Check(completed==1);
-    // Exhaust this context's real OpenAL Soft source pool without starting any voices.
-    auto* device=alcGetContextsDevice(alcGetCurrentContext());
-    ALCint mono{},stereo{};
-    alcGetIntegerv(device,ALC_MONO_SOURCES,1,&mono);
-    alcGetIntegerv(device,ALC_STEREO_SOURCES,1,&stereo);
-    Check(alcGetError(device)==ALC_NO_ERROR && mono+stereo>0);
-    std::vector<ALuint> sources(mono+stereo);
-    alGenSources(mono+stereo,sources.data());Check(alGetError()==AL_NO_ERROR);
-    command.member="step.wav";
-    bool reported=false;
-    try{backend.Execute(command);}catch(const std::runtime_error& e){
-        const std::string_view message=e.what();
-        reported=message.find("alGenSources AL_OUT_OF_MEMORY (0xA005)")!=std::string_view::npos &&
-                 message.find("voices=0 generation=3 handle=7 member=step.wav")!=std::string_view::npos;
-    }
-    alDeleteSources(mono+stereo,sources.data());Check(alGetError()==AL_NO_ERROR);
-    Check(reported && completed==1);
     backend.Execute(command);
     command.kind=Sound3dCommandKind::stop;backend.Execute(command);
     command.kind=Sound3dCommandKind::play;command.bytes=Wave();command.bytes[22]=2;bool rejected=false;
