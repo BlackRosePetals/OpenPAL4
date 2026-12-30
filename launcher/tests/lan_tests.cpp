@@ -165,6 +165,11 @@ void run(int argc, char **argv) {
         return !x.busy && !y.busy && get(a.saveDirectory / "6.dat") == dat('B') &&
                get(b.saveDirectory / "3.dat") == dat('A');
     });
+    if (!original) {
+        const auto summary = "存档同步完成，接收 1 个存档，发送 1 个文件";
+        check(left->state().message == summary && right->state().message == summary,
+              "missing two-way sync summary");
+    }
     right->fetchData(idA);
     wait("deny data sharing", [](auto &x, auto &y) {
         return !x.busy && !y.busy && y.message.find("请让对方") != std::string::npos;
