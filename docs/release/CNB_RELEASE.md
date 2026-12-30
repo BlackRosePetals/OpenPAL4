@@ -5,10 +5,29 @@
 ## 生产流程
 
 1. 在主仓库提交并推送 main。在公开 CNB 克隆的 main 运行 `python -B tools/ci/release_git.py`，仅将已在 CNB 公开的分支头快进到 GitHub，触发构建。发布进程使用 `CNB_TOKEN` 和 `GH_TOKEN` 两个环境变量，不把凭据写入仓库。
-2. Switch 使用成功的 GitHub Actions Switch VK main 运行编号：`python -B tools/ci/switch_release.py RUN_ID`。该入口验证来源、NRO 版本和内置证书。GitHub 的 cnb-production 环境配置 CNB_TOKEN 后可自动运行；未配置时由已授权本地发布机执行，不能把绿色构建当作发布。
+2. Switch 使用成功的 GitHub Actions Switch VK main 运行编号：`python -B tools/ci/switch_release.py RUN_ID`。该入口验证来源、NRO 版本和内置证书，在可信发布机自动生成 HOME NSP；两个站点的双包及校验文件回读成功后才推进 OTA。绿色构建不等于发布。
 3. 其他平台用 `python -B tools/ci/promote_update.py CHANNEL PATH_TO_INDEX --publish FULL_COMMIT_SHA [--package FILE] [--asset EXTRA]`。可重复指定其他附件；主包和清单会自动包含。Android 正式签名包开启 `-Ppal4OnlineUpdates=true`，Apple 正式包开启 `-DPAL4_APPLE_UPDATES=ON`。使用已签名或对应平台核验完毕的正式产物。
 4. 工具核验两个公开 main 的来源、旧版和标签冲突，先发布 CNB Release 附件，再发布 GitHub 的相同附件。逐文件匿名回读通过后，才快进两端的 updates 分支，其他频道不变。中断后用同一份包重跑，不覆盖原标签或同名文件。
 5. 七个频道为 android、windows、linux、switch、ios、macos-arm64、macos-x86_64。更新源顺序、清单和附件模板统一在 `launcher/core/update/generate_sources.py`，改后运行该脚本生成 C++ / Java / Python 绑定，并加 `--check` 验证。客户端先取 CNB，失败再试 GitHub；用户取消不重试。下载必须满足同一清单的大小和 SHA-256。
+
+## Switch 双包发布
+
+从 0.2.2 开始，同一标签同时提供 `OpenPAL4-HOME-版本.nsp`（首次安装）和
+`OpenPAL4-Switch-版本.nro`（hbmenu / 后续 OTA）。`latest.json` 与 `updates/switch.json`
+仍只指向 NRO。NSP 独立附带同名 `.sha256`，不改写原有清单或 SHA256SUMS.txt。
+
+- 使用装有 [HOME 工具链](../../tools/switch_home/README.md) 的可信 Windows/WSL 发布机，Python 3.11+。
+  在用户目录 `.openpal4/switch-release.json` 配置 `keys`（本机打包文件绝对路径）及可选 `cache`
+  （WSL 可访问的本机持久目录），也可用 `PAL4_SWITCH_KEYS` 和 `PAL4_SWITCH_HOME_CACHE` 覆盖。
+  不提交该配置或打包文件，不把它们放入构建产物。配置一次后使用原发布命令，无需另行打包。
+- 主入口与通用双站发布入口共用同一逻辑。内置 NRO 的回读哈希必须等于本次正式 NRO。
+  在首次写入标签前，按版本和 NRO SHA-256 缓存 NSP、校验文件及本地回读记录。不要清理正在发布的缓存；
+  中断后原命令重跑，禁止重新随机打包替换同名附件。换机应恢复原缓存。只公开 NSP 和校验文件，
+  不上传中间目录或 verification.json。同版本复核仅补缺失附件，已有同名文件冲突则停止。
+- 普通 GitHub 托管机只检查契约。若使用 Actions 代替本地发布，须为受保护的生产工作流单独配置可信、
+  隔离的 Windows 发布机标签（仓库变量 `SWITCH_HOME_RUNNER`）、Git Bash、gh、上述本机配置和
+  cnb-production 的 CNB_TOKEN。不要将持有打包文件的机器开放给不受信任的工作流。
+  未启用时在已授权的本地发布机使用上述同一入口，不能降级为仅发布 NRO。
 
 ## 单站历史导入（不是日常发布入口）
 
@@ -39,5 +58,5 @@ python -B tools/ci/cnb_release.py --channel switch --index dist/latest.json --co
 
 ```text
 cd tools/ci
-python -B -m unittest test_cnb_release test_switch_release test_updates.PublicEndpoints
+python -B -m unittest test_cnb_release test_switch_release test_switch_home_release test_updates.PublicEndpoints
 ```

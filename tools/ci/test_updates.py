@@ -119,11 +119,12 @@ class Updates(unittest.TestCase):
         asset.write_bytes(b"test image")
         info = dict(manifest("switch", "0.1.10"), sha256=hashlib.sha256(asset.read_bytes()).hexdigest())
         with patch.object(u, "git"), patch.object(u, "ref_sha", return_value=None), \
+                patch("switch_home_release.home_assets", return_value=[Path("test.nsp"), Path("test.sha256")]), \
                 patch("release_assets.publish") as publish, \
                 patch.object(u, "verify_public", side_effect=RuntimeError("offline")):
             with self.assertRaisesRegex(RuntimeError, "offline"):
                 u.publish_assets("switch", [(None, None)] * 2, "a" * 40, info, [asset])
-            publish.assert_called_once_with(self.hosts[0], "a" * 40, info, [asset])
+            publish.assert_called_once_with(self.hosts[0], "a" * 40, info, [asset, Path("test.nsp"), Path("test.sha256")])
         self.assertEqual(self.states("switch"), [(None, None)] * 2)
 
 
