@@ -95,10 +95,21 @@ int main(int argc,char** argv) {
             stale=false;try{CombatPlayerModel invalid(player,inventory,name,events);}catch(const std::logic_error&){stale=true;}
             Check(stale,"stale Player priority accepted");
             player.script_index=0;
+            if(i==1u){
+                auto saved=player.combat_source.State();
+                saved.base[83]=17u;
+                saved.current[83]=26u;
+                player.combat_source.RestoreSavedRecords(saved.base,saved.current);
+            }
+            const auto scene=player.combat_source.State();
+            auto expected=scene;
+            expected.current[83]=expected.base[83]=0u;
             CombatPlayerModel combat(player,inventory,name,events);
+            Check(player.combat_source.State().base==scene.base && player.combat_source.State().current==scene.current,
+                  "Combat entry changed the Scene before writeback");
             Check(combat.RoleData().words[1]==savedRole.words[1],"saved relationship value was not copied into Combat");
             bool skill_rejected=false;try{(void)combat.RebuildStats();}catch(const std::logic_error&){skill_rejected=true;}
-            Check(skill_rejected && combat.ActorState().current==player.combat_source.State().current,"unsupported Player skills changed stats");
+            Check(skill_rejected && combat.ActorState().current==expected.current,"unsupported Player skills changed stats");
             {
                 CombatActorRegistry registry;const auto id=registry.Register(combat);
                 CacheLifecycle lifecycle;CombatModelPool pool(source,lifecycle);CacheActivation activation;
@@ -149,7 +160,7 @@ int main(int argc,char** argv) {
             Check(combat.Stat(0)==static_cast<std::int32_t>(player.progress.effective.core[0]),"Player max HP mismatch");
             Check(combat.CurrentStat(7)==player.progress.hp && combat.CurrentStat(9)==player.progress.mp,"Player current values mismatch");
             const auto copied=combat.ActorState();
-            Check(copied.base==player.combat_source.State().base && copied.current==player.combat_source.State().current && copied.timed==player.combat_source.State().timed && copied.permanent==player.combat_source.State().permanent,"Player actor state copy mismatch");
+            Check(copied.base==expected.base && copied.current==expected.current && copied.timed==expected.timed && copied.permanent==expected.permanent,"Player actor state copy or AI initialization mismatch");
             Check(copied.current[61]==0x3f800000u && copied.current[72]==0x3f800000u,"Player original defaults mismatch");
             Check(combat.SetMirroredStageSlot(6u)==6u,"Player stage retirement slot return mismatch");
             const auto retired_slot=combat.ActorState();
@@ -174,7 +185,7 @@ int main(int argc,char** argv) {
             Check(copied.base[58]==0 && copied.current[58]==static_cast<std::uint32_t>(player.progress.hp),"base/current HP copies conflated");
             auto unsupported=player.progress;unsupported.element_bonus[0]=1;
             bool rejected_bonus=false;try{player.combat_source.UpdateProgress(unsupported);}catch(const std::logic_error&){rejected_bonus=true;}
-            Check(rejected_bonus && player.combat_source.State().current==copied.current,"unsupported element bonus mutated source");
+            Check(rejected_bonus && player.combat_source.State().current==scene.current,"unsupported element bonus mutated source");
             player.combat_source.AdoptTimed({17058,125,1});
             Check(combat.ActorState().timed.empty() && player.combat_source.State().timed.size()==2,
                   "Combat skill cleanup or Scene skill ownership was not independent");
@@ -226,7 +237,9 @@ int main(int argc,char** argv) {
             const auto transferred=combat.ActorState();
             const auto role_copy=combat.RoleData();
             const auto collection_copy=combat.Collections();
-            Check(transferred.current==player.combat_source.State().current && !combat.EquipmentInstances().empty(),"equipped Player transfer mismatch");
+            auto expected_current=player.combat_source.State().current;
+            expected_current[83]=0u;
+            Check(transferred.current==expected_current && transferred.base[83]==0u && !combat.EquipmentInstances().empty(),"equipped Player transfer mismatch");
             roster.Clear();
             Check(combat.ActorState().current==transferred.current && combat.RoleData()==role_copy && combat.Collections()==collection_copy && !combat.EquipmentInstances().empty(),"Player transfer depends on retired Scene owner");
         }
