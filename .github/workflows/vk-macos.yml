@@ -31,5 +31,5 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       port: macos
-      release_notes: "修复部分存档中自动战斗时我方全员不行动、反复团灭的问题。按原版逻辑在每次进入战斗时初始化队员 AI，已有存档可直接继续使用。请按本机芯片类型选择对应的安装包。"
+      release_notes: "更新「仙剑四 OPEN」冰蓝云纹图标。小尺寸图标加大主字、简化纹饰。请按本机芯片类型选择安装包。"
       update_repo: ${{ github.repository == 'betesla/OpenPAL4' && 'betesla/OpenPAL4' || '' }}
