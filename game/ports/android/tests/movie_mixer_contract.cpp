@@ -1,11 +1,5 @@
 #define SDL_MAIN_HANDLED
-#ifdef PAL4_MOVIE_LEGACY_ANDROID
-#include "../app/src/main/cpp/android_movie_player.h"
-namespace movie_port = pal4::android;
-#else
 #include "../../../media/video/ffmpeg/movie_player.h"
-namespace movie_port = pal4::ffmpeg;
-#endif
 #include <SDL_mixer.h>
 #include <algorithm>
 #include <atomic>
@@ -25,7 +19,7 @@ void Check(bool ok,const char* message){
 }
 void Play(const char* archive,const char* member){
     nonSilent=0;
-    movie_port::MoviePlayer movie(archive,member,true);
+    pal4::ffmpeg::MoviePlayer movie(archive,member,true);
     const auto start=SDL_GetTicks64();
     bool paused=false,changed=false;
     while(!movie.ended && SDL_GetTicks64()-start<90000){

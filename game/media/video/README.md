@@ -27,10 +27,11 @@ PCM, pause/speed and post-movie game-mixer playback. It never opens a window.
 
 For a red/green comparison, use isolated source/build directories: copy the
 current contract into the same relative location in an isolated checkout of
-the parent of `c696fac58` (the contract did not exist there), then compile it defining
-`PAL4_MOVIE_LEGACY_ANDROID` and linking the old Android movie player/decoder;
+the parent of `c696fac58` (the contract did not exist there). Only in that
+isolated copy, point the include and namespace at the old Android movie
+player and link its decoder;
 the legacy direct-device open should fail on a single-output SDL backend.
-Compile it without that definition against the current FFmpeg movie player
+Compile the unmodified contract against the current FFmpeg movie player
 for the green case. SDL dummy backend behavior differs by build, so a red
 result is valid only when the backend actually rejects a second output; use an
 Android single-output device if it permits multiple outputs. Both runs must
