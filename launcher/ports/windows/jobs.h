@@ -35,6 +35,7 @@ Result Download(const pal4::launcher::UpdateManifest &, Worker &, const Fetch &,
 std::wstring Wide(std::string_view text);
 std::shared_ptr<Worker> CheckAsync();
 std::shared_ptr<Worker> DownloadAsync(const pal4::launcher::UpdateManifest &manifest);
+std::shared_ptr<Worker> InstallHdUiAsync(std::filesystem::path target);
 std::shared_ptr<Worker> ImportAsync(std::filesystem::path package, std::filesystem::path save,
                                     bool overwrite);
 } // namespace pal4::sdl_game::windows

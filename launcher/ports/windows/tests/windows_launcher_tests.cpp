@@ -1,4 +1,5 @@
 #include "launcher/ports/windows/launcher.h"
+#include "launcher/ports/windows/hd_ui.h"
 #include "launcher/ports/windows/lan_page.h"
 #include "launcher/ports/windows/jobs.h"
 #include "launcher/core/update/update_sources.h"
@@ -6,6 +7,7 @@
 #include "launcher/ports/windows/paint.h"
 #include "theme_profile.h"
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 namespace fs = std::filesystem;
 using namespace pal4::sdl_game;
@@ -258,7 +260,40 @@ void TestUpdateSources(const fs::path &root) {
         throw std::runtime_error("cancelled Windows download retried or left a partial file");
 }
 
-int main() {
+void TestUiDiscovery(const fs::path &root) {
+    const auto program = root / L"开源仙剑四", cache = root / "cache";
+    const auto mod = root / "mods/openpal4/gamedatas/ui", local = program / "ui/rmlui";
+    const auto populate = [](const fs::path &dir) {
+        fs::create_directories(dir / "layouts");
+        for (auto marker : pal4::launcher::data_detail::markers)
+            std::ofstream(dir / marker).put('1');
+    };
+    populate(mod);
+    fs::remove(mod / "sprites.txt");
+    if (!hd_ui::Find(root, program, cache).empty())
+        throw std::runtime_error("incomplete mod selected");
+    populate(cache);
+    if (hd_ui::Find(root, program, cache) != cache)
+        throw std::runtime_error("standalone UI not found");
+    populate(local);
+    if (hd_ui::Find(root, program, cache) != local)
+        throw std::runtime_error("program UI ignored");
+    populate(mod);
+    if (!fs::equivalent(hd_ui::Find(root, program, cache), mod))
+        throw std::runtime_error("installed UI displaced");
+    fs::remove_all(root);
+}
+
+int main(int argc, char **argv) {
+    // Optional online smoke test, never invoked by the offline CTest suite.
+    if (argc == 3 && std::string_view(argv[1]) == "--download-hd-ui") {
+        const auto target = fs::absolute(argv[2]);
+        if (fs::exists(target)) return 2;
+        const auto work = InstallHdUiAsync(target);
+        while (!work->finished.load(std::memory_order_acquire)) Sleep(100);
+        if (!work->error.empty()) std::cerr << work->error << '\n';
+        return work->error.empty() && hd_ui::Complete(target) ? 0 : 1;
+    }
     TestLanPage();
     TestHomeCommands();
     TestPaint();
@@ -276,8 +311,11 @@ int main() {
     if (!fs::create_directory(root))
         throw std::runtime_error("cannot isolate contract");
     TestUpdateSources(root);
-    if (MissingWindowsData(root) != L"PALActor.cpk、script.cpk")
+    TestUiDiscovery(root / "ui-test");
+    if (MissingWindowsData(root) != L"PALActor.cpk、script.cpk、ui.cpk、database.cpk、2d.cpk")
         throw std::runtime_error("missing data");
+    for (auto file : {"ui.cpk", "database.cpk", "2d.cpk"})
+        std::ofstream(root / file).put('1');
     std::ofstream(root / "PALActor.cpk").put('1');
     if (MissingWindowsData(root) != L"script.cpk")
         throw std::runtime_error("one missing file");
@@ -294,17 +332,29 @@ int main() {
         CrashCapture on(true, "1.2.3", root);
         if (FindCrash(root))
             throw std::runtime_error("normal session created report");
-        on.RuntimeFailure();
-        on.RuntimeFailure();
+        on.RuntimeFailure("missing generated UI resource: sprites.txt");
+        on.RuntimeFailure("later failure", true);
     }
     const auto report = FindCrash(root);
-    if (!report || report->body.find("\"platform\":\"windows\"") == std::string::npos ||
+    if (!report || report->body.find("startup (exit 4): missing UI sprites.txt") == std::string::npos ||
+        report->body.find("\"platform\":\"windows\"") == std::string::npos ||
         report->body.find("1.2.3") == std::string::npos || Acknowledge(*report, "{\"reportId\":\"wrong\"}"))
         throw std::runtime_error("invalid report or receipt accepted");
     const auto retry = FindCrash(root);
     if (!retry || retry->body != report->body ||
         !Acknowledge(*retry, "{\"reportId\":\"" + retry->id + "\"}") || FindCrash(root))
         throw std::runtime_error("report retry or acknowledgement failed");
+    {
+        CrashCapture runtime(true, "1.2.3", root);
+        runtime.RuntimeFailure("filesystem error: C:/private/save", true);
+        const auto pending = FindCrash(root);
+        if (!pending || pending->body.find("runtime (exit 4): filesystem error") == std::string::npos ||
+            pending->body.find("private") != std::string::npos)
+            throw std::runtime_error("unsafe runtime report");
+        fs::remove(pending->file);
+    }
+    for (auto file : {"ui.cpk", "database.cpk", "2d.cpk"})
+        fs::remove(root / file);
     fs::remove(root / "PALActor.cpk");
     fs::remove(root / "script.cpk");
     fs::remove(root);

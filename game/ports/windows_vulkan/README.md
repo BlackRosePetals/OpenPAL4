@@ -36,8 +36,23 @@ launcher stores that choice independently as the per-user DWORD
 System mode follows changes to `AppsUseLightTheme` on every launcher page. A missing
 value means the Windows default light appearance; unreadable or invalid values
 fall back to dark.
-It checks for `PALActor.cpk` and `script.cpk` and lists missing files alongside
-the selected path. The About view shows the build date and short Git revision,
+It checks for `PALActor.cpk`, `script.cpk`, `ui.cpk`, `database.cpk` and `2d.cpk`
+and lists missing files alongside the selected path. This is a startup check,
+not a full validation of the game installation.
+
+The original `ui.cpk` supplies game assets but does **not** include the converted
+RmlUi catalog. Start and Settings look for the seven UI markers under
+`mods/openpal4/gamedatas/ui`, `ui/rmlui` and `OpenPAL4-HD-UI-<version>`, first
+beside `gamedata` and then beside the executable. An incomplete directory is
+skipped. If necessary, the launcher offers to fetch the pinned standalone
+[HD UI](https://github.com/betesla/OpenPAL4/releases/download/hd-ui-v1.0.0/OpenPAL4-HD-UI-1.0.0.zip)
+into `%LOCALAPPDATA%/OpenPAL4/windows-vk/ui/hd-ui-<version>`. It resumes the
+requested action only after verification. Declining or failing stays in the
+launcher. For **0.2.0** offline installations, extract the archive so that
+`ui/rmlui/sprites.txt` is relative to the **parent of gamedata**, not inside
+`gamedata`. Use an ASCII executable path with that older version.
+
+The About view shows the build date and short Git revision,
 links to GitHub and CNB and copies the support group number; Help explains
 Windows-specific setup.
 
@@ -46,11 +61,13 @@ fast-forward, optional party debug tools and screenshot feedback. Esc closes
 the panel. Only explicitly submitted feedback leaves the machine.
 
 Only interactive game launches enable the Windows VK crash recorder. An
-unhandled Windows exception or a fatal SDL player exception (exit 4) writes
+unhandled Windows exception or a fatal SDL player exception (exit 1 or 4) writes
 a small pending record under `%LOCALAPPDATA%/OpenPAL4/windows-vk/reports`.
 The record contains the version, time, opaque random ID (filename) and a
 failure description (exception code, module basename and offset where
-available). It excludes memory dumps, screenshot, saves and gameplay logs.
+available). For caught errors it records the exit code, whether a title/scene
+frame has been presented and a fixed error category. The original exception
+text is shown locally only. It excludes memory dumps, screenshot, saves and gameplay logs.
 The next launcher shows a gently pulsing orange upload action. Only a click
 starts an HTTPS POST; failure keeps the same ID and content for retry.
 Only HTTP 200 and a matching report ID clear that record. Additional reports

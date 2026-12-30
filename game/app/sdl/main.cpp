@@ -474,6 +474,11 @@ int Run(const LaunchOptions& o,PlayerHost& host){
         BufferedPlayerDiagnostics diagnostics(h.snapshots,h.directory,h.trace,
             !host.LiveStatus() && !o.profile_frames && o.load_slot!=90);
 #endif
+        bool failureReported=false;
+        const auto reportFailure=[&](const char* message){
+            if(!failureReported)host.ReportRuntimeFailure(message);
+            failureReported=true;
+        };
         try{
             host.PrepareSaveRoot(o.save_root,o.data.parent_path());
             global=std::make_unique<ChapterSdlGlobalState>(o.save_root,h.trace);
@@ -5509,7 +5514,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     previous=Ticks();
                     continue;
                 }catch(const std::exception& error){
-                    host.ReportRuntimeFailure(error.what());
+                    reportFailure(error.what());
                     h.trace<<"first_runtime_failure="<<error.what()<<std::endl;
                     std::ofstream first_error(o.logs/"first-runtime-error.txt",std::ios::trunc);
                     first_error<<error.what()<<std::endl;
@@ -5517,7 +5522,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     close_combat_after_failure();
                     throw;
                 }catch(...){
-                    host.ReportRuntimeFailure("non-standard exception");
+                    reportFailure("non-standard exception");
                     h.trace<<"first_runtime_failure=non-standard exception"<<std::endl;
                     std::ofstream first_error(o.logs/"first-runtime-error.txt",std::ios::trunc);
                     first_error<<"non-standard exception"<<std::endl;
@@ -5678,6 +5683,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             rmlCombatBootstrap.reset();rmlCombatFactory.reset();vulkanGameOver.reset();
             media.reset();
         }catch(const std::exception& e){
+            reportFailure(e.what());
             h.trace<<"fatal="<<e.what()<<std::endl;std::cerr<<e.what()<<'\n';result=4;
             if(o.test_combat_inputs){std::ofstream out(o.logs/"combat-inputs.jsonl",std::ios::app);
                 out<<"{\"observation\":\"runtime_exception\",\"error\":"<<std::quoted(e.what())<<"}\n";}

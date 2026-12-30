@@ -81,6 +81,18 @@ class UpdateInstallTests(unittest.TestCase):
         self.assertEqual((self.install / "unrelated.txt").read_bytes(), b"keep me")
         self.assertFalse((self.install / "restarted.txt").exists())
 
+    def test_ui_refuses_wrong_package_and_existing_directory(self):
+        target = self.install / "高清界面"
+        command = [DRIVER, "--hd-ui", self.archive(), target]
+        self.assertNotEqual(subprocess.run(command, timeout=60).returncode, 0)
+        self.assertFalse(target.exists())
+        self.assertFalse(list(self.install.glob(".openpal4-hd-ui-*")))
+        target.mkdir()
+        (target / "original").write_bytes(b"preserve")
+        self.assertNotEqual(subprocess.run(command, timeout=60).returncode, 0)
+        self.assertEqual((target / "original").read_bytes(), b"preserve")
+        self.assert_untouched()
+
     def test_install_and_restart_preserves_user_files(self):
         (self.install / "LICENSE.xmp.txt").unlink()
         with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],

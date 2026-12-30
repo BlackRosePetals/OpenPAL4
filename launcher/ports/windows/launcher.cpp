@@ -1,4 +1,5 @@
 #include "launcher.h"
+#include "hd_ui.h"
 #include "jobs.h"
 #include "lan_page.h"
 #include "crash.h"
@@ -62,7 +63,9 @@ struct Window {
     std::optional<PendingCrash> report;
     std::shared_ptr<std::atomic<int>> upload;
     std::optional<LauncherChoice> choice;
-    fs::path directory;
+    fs::path directory, uiAssets;
+    std::optional<Action> afterUiInstall;
+    int uiPercent{-1};
     bool silent{};
     bool Importing() const { return flow.State().phase == Phase::Importing; }
     bool Downloading() const { return flow.State().phase == Phase::Downloading; }
@@ -82,9 +85,12 @@ struct Window {
         const auto missing = MissingWindowsData(directory);
         view.ready = missing.empty();
         view.path = directory.wstring();
-        view.status = view.ready
-                          ? L"游戏数据已就绪"
-                          : L"缺少 " + missing + L" · 请选择原版 gamedata 目录，或验证游戏文件完整性。";
+        uiAssets = view.ready ? hd_ui::Find(directory.parent_path(), hd_ui::ProgramDirectory(), hd_ui::Cache())
+                              : fs::path{};
+        if (!view.ready)
+            view.status = L"缺少 " + missing + L" · 请选择原版 gamedata 目录，或验证游戏文件完整性。";
+        else
+            view.status = uiAssets.empty() ? L"缺少高清界面包 · 点击开始游戏可下载安装" : L"游戏数据已就绪";
         InvalidateRect(hwnd, nullptr, FALSE);
     }
     void Refresh() {
@@ -334,12 +340,42 @@ void CopyGroup(HWND hwnd) {
     GlobalFree(memory);
 }
 void Close(Window &w) {
-    if (w.Importing())
+    if (w.Importing() && !w.afterUiInstall)
         return;
     if (w.work)
         w.work->cancelled = true;
     DestroyWindow(w.hwnd);
 }
+void LaunchGame(Window &w, bool settings) {
+    if (w.sharing.service) w.sharing.service->pause();
+    SavePath(w.directory.wstring());
+    w.choice = LauncherChoice{w.directory, settings, w.uiAssets};
+    Close(w);
+}
+
+void OfferHdUi(Window &w, Action action) {
+    const auto prompt = L"运行游戏需要独立的高清界面包。现在下载并安装（约 " +
+                        std::to_wstring((hd_ui::pin.size + 1048575) / 1048576) +
+                        L" MB）？安装后会自动继续。\n\n也可将界面包解压到程序旁的 ui\\rmlui 目录。";
+    if (MessageBoxW(w.hwnd, prompt.c_str(), L"缺少高清界面包", MB_YESNO | MB_ICONQUESTION) != IDYES ||
+        !IsWindow(w.hwnd) || w.view.page != Page::Home || !w.flow.BeginImport(false))
+        return;
+    if (w.work) w.work->cancelled = true;
+    try {
+        if (w.sharing.service) w.sharing.service->pause();
+        w.work = InstallHdUiAsync(hd_ui::Cache());
+        w.afterUiInstall = action;
+        w.uiPercent = -1;
+    } catch (...) {
+        w.flow.FinishImport("worker unavailable");
+        w.work.reset();
+        if (w.sharing.service) w.sharing.service->resume();
+        throw;
+    }
+    w.view.status = L"正在下载高清界面包…";
+    w.Refresh();
+}
+
 void Command(Window &w, int id) {
     if (w.Importing() || w.Downloading())
         return;
@@ -360,10 +396,10 @@ void Command(Window &w, int id) {
                         MB_OK | MB_ICONWARNING);
             break;
         }
-        if (w.sharing.service) w.sharing.service->pause();
-        SavePath(w.directory.wstring());
-        w.choice = LauncherChoice{w.directory, id == Settings};
-        Close(w);
+        if (w.uiAssets.empty())
+            OfferHdUi(w, static_cast<Action>(id));
+        else
+            LaunchGame(w, id == Settings);
         break;
     case Data:
         ManageData(w);
@@ -455,6 +491,15 @@ void Tick(Window &w) {
         InvalidateRect(w.Button(Crash), nullptr, FALSE);
     if (!w.work)
         return;
+    if (w.afterUiInstall) {
+        const int percent = int(w.work->done.load() * 100 / hd_ui::pin.size);
+        if (percent != w.uiPercent) {
+            w.uiPercent = percent;
+            w.view.status = percent < 100 ? L"正在下载高清界面包 " + std::to_wstring(percent) + L"%"
+                                           : L"正在校验并安装高清界面包…";
+            InvalidateRect(w.hwnd, nullptr, FALSE);
+        }
+    }
     if (w.Downloading() && w.manifest.size) {
         w.flow.ReportProgress(w.work->done.load(), w.manifest.size);
         const auto percent = int(w.flow.State().done * 100 / w.manifest.size);
@@ -469,7 +514,20 @@ void Tick(Window &w) {
     auto job = std::move(w.work);
     std::wstring notice;
     const bool failed = !job->error.empty();
-    if (w.Importing()) {
+    if (w.afterUiInstall) {
+        const auto action = *w.afterUiInstall;
+        w.afterUiInstall.reset();
+        w.flow.FinishImport(job->error);
+        w.RefreshData();
+        if (w.view.ready && !w.uiAssets.empty()) {
+            LaunchGame(w, action == Settings);
+            return;
+        }
+        if (w.sharing.service) w.sharing.service->resume();
+        w.Refresh();
+        notice = L"未能完成高清界面安装。请重试，或将官方高清界面包解压到程序旁的 ui\\rmlui 目录。";
+        if (failed) notice += L"\n" + Wide(job->error);
+    } else if (w.Importing()) {
         w.flow.FinishImport(job->error);
         if (w.sharing.service) w.sharing.service->resume();
         w.RefreshData();

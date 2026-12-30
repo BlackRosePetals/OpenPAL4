@@ -1,6 +1,8 @@
 #include "jobs.h"
+#include "update_install.h"
 #include "launcher/core/update/update_sources.h"
 #include "launcher/core/integrity/data_sha256.h"
+#include "hd_ui.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <algorithm>
@@ -251,6 +253,27 @@ std::shared_ptr<Worker> DownloadAsync(const pal4::launcher::UpdateManifest &mani
     return Launch([manifest](Worker &worker) {
         const auto dir = std::filesystem::temp_directory_path() / L"OpenPAL4-updates";
         worker.result = update::Download(manifest, worker, FetchUrl, dir);
+    });
+}
+std::shared_ptr<Worker> InstallHdUiAsync(std::filesystem::path target) {
+    return Launch([target = std::move(target)](Worker &worker) {
+        namespace fs = std::filesystem;
+        if (target.empty())
+            throw std::runtime_error("无法定位当前用户的高清界面目录");
+        if (fs::exists(target))
+            throw std::runtime_error("高清界面目录不完整，请先移走该目录后重试。");
+        const auto manifest = hd_ui::Manifest();
+        const auto dir = target.parent_path();
+        const auto staged = update::Download(manifest, worker, FetchUrl, dir).staged;
+        std::error_code ignored;
+        try {
+            CheckCancelled(worker);
+            InstallHdUi(staged, manifest, target);
+        } catch (...) {
+            fs::remove(staged, ignored);
+            throw;
+        }
+        fs::remove(staged, ignored);
     });
 }
 std::shared_ptr<Worker> ImportAsync(std::filesystem::path package, std::filesystem::path save,

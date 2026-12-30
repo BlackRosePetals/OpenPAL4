@@ -23,7 +23,21 @@ struct CaptureState {
     Record record;
 } state;
 
-void Capture(EXCEPTION_RECORD *exception) noexcept {
+// Do not send arbitrary exception text: it can include local paths or game data.
+const char *FailureKind(std::string_view error) noexcept {
+    if (error == "missing generated UI resource: sprites.txt") return "missing UI sprites.txt";
+    if (error.starts_with("missing generated UI resource:")) return "missing UI resource";
+    if (error.starts_with("invalid generated UI catalog:")) return "invalid UI catalog";
+    if (error.starts_with("cannot open user ui.cpk")) return "cannot open ui.cpk";
+    if (error.starts_with("cannot open Vulkan shader")) return "missing shader";
+    if (error.starts_with("filesystem error:")) return "filesystem error";
+    if (error.find("Vulkan") != error.npos || error.starts_with("vk")) return "Vulkan";
+    if (error.find("CPK") != error.npos || error.find(".cpk") != error.npos ||
+        error == "truncated package header") return "game archive";
+    return "other";
+}
+void Capture(EXCEPTION_RECORD *exception, const char *error = nullptr, bool presented = false,
+             int code = 4) noexcept {
     if (InterlockedExchange(&state.reported, 1))
         return;
     auto &record = state.record;
@@ -55,8 +69,8 @@ void Capture(EXCEPTION_RECORD *exception) noexcept {
                       "Unhandled exception 0x%08lX at %.180s + 0x%llX", exception->ExceptionCode, module,
                       static_cast<unsigned long long>(offset));
     } else {
-        std::snprintf(record.description, sizeof(record.description),
-                      "Fatal exception caught by SDL player (exit 4)");
+        std::snprintf(record.description, sizeof(record.description), "SDL player %s (exit %d): %s",
+                      presented ? "runtime" : "startup", code, FailureKind(error ? error : ""));
     }
     HANDLE file =
         CreateFileW(state.file, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -118,9 +132,9 @@ CrashCapture::~CrashCapture() {
     if (active_)
         SetUnhandledExceptionFilter(state.previous);
 }
-void CrashCapture::RuntimeFailure() const noexcept {
+void CrashCapture::RuntimeFailure(const char *error, bool presented, int code) const noexcept {
     if (active_)
-        Capture(nullptr);
+        Capture(nullptr, error, presented, code);
 }
 
 std::optional<PendingCrash> FindCrash(const fs::path &directory) {
