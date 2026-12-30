@@ -183,7 +183,7 @@
 #define PAL4_GAME_PANEL 1
 #include "core/session/android_party_debug.h"
 #endif
-#if defined(__ANDROID__) || defined(__APPLE__) || defined(PAL4_OHOS)
+#if defined(PAL4_GAME_PANEL) || defined(PAL4_OHOS)
 #include "story_auto_advance.h"
 namespace pal4::sdl_game {
 bool StoryAutoAdvanceEnabled() noexcept;
@@ -194,7 +194,7 @@ bool HarmonyStoryFastForward() noexcept;
 #endif
 }
 #endif
-#if defined(__ANDROID__) || defined(__APPLE__)
+#ifdef PAL4_GAME_PANEL
 namespace pal4::sdl_game {
 pal4::portable::PartyDebugActions TakePartyDebugActions() noexcept;
 bool TakeReturnToTitleRequest() noexcept;
