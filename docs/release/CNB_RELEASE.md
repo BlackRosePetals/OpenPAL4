@@ -8,7 +8,24 @@
 2. Switch 使用成功的 GitHub Actions Switch VK main 运行编号：`python -B tools/ci/switch_release.py RUN_ID`。该入口验证来源、NRO 版本和内置证书，在可信发布机自动生成 HOME NSP；两个站点的双包及校验文件回读成功后才推进 OTA。绿色构建不等于发布。
 3. 其他平台用 `python -B tools/ci/promote_update.py CHANNEL PATH_TO_INDEX --publish FULL_COMMIT_SHA [--package FILE] [--asset EXTRA]`。可重复指定其他附件；主包和清单会自动包含。Android 正式签名包开启 `-Ppal4OnlineUpdates=true`，Apple 正式包开启 `-DPAL4_APPLE_UPDATES=ON`。使用已签名或对应平台核验完毕的正式产物。
 4. 工具核验两个公开 main 的来源、旧版和标签冲突，先发布 CNB Release 附件，再发布 GitHub 的相同附件。逐文件匿名回读通过后，才快进两端的 updates 分支，其他频道不变。中断后用同一份包重跑，不覆盖原标签或同名文件。
-5. 七个频道为 android、windows、linux、switch、ios、macos-arm64、macos-x86_64。更新源顺序、清单和附件模板统一在 `launcher/core/update/generate_sources.py`，改后运行该脚本生成 C++ / Java / Python 绑定，并加 `--check` 验证。客户端先取 CNB，失败再试 GitHub；用户取消不重试。下载必须满足同一清单的大小和 SHA-256。
+5. 九个频道为 android、windows、windows-arm64、linux、linux-arm64、switch、ios、macos-arm64、macos-x86_64。更新源顺序、清单和附件模板统一在 `launcher/core/update/generate_sources.py`，改后运行该脚本生成 C++ / Java / Python 绑定，并加 `--check` 验证。客户端先取 CNB，失败再试 GitHub；用户取消不重试。下载必须满足同一清单的大小和 SHA-256。
+
+## Windows / Linux 桌面 ARM64
+
+`Desktop ARM64 VK` 在 main 推送时自动构建；只在对应 `launcher/versions/{windows,linux}.txt` 变更时发布新版本。
+首次发布或单独补发可在 main 手动运行，选择平台并开启 `publish`。普通手动运行只生成可下载的 Actions 产物。
+Windows 使用 windows-2022 交叉编译；Linux 使用 ubuntu-24.04-arm 原生编译。ARM64 与同系统 x64 共用端版本，不共用附件、标签或清单：
+
+| 通道 | 标签 | 包名 |
+| --- | --- | --- |
+| windows-arm64 | windows-arm64-vVERSION | OpenPAL4-Windows-VK-VERSION-arm64.zip |
+| linux-arm64 | linux-arm64-vVERSION | OpenPAL4-Linux-arm64.tar.gz |
+
+构建任务只读。发布任务使用 cnb-production 环境的 CNB_TOKEN 和工作流临时 GitHub token。
+在可信发布机补发时，下载同一 main 提交的 OpenPAL4-VK-CHANNEL-SHA 产物到 DIR，
+运行 `python -B tools/ci/desktop_arm64.py CHANNEL DIR` 复核后执行
+`python -B tools/ci/promote_update.py CHANNEL DIR/CHANNEL.json --publish SHA`。
+只重试原产物，不用重新编译的同版文件覆盖。旧 x64 频道不变。
 
 ## Switch 双包发布
 

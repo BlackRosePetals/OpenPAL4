@@ -12,6 +12,7 @@ struct Pin {
     const char *version;
     std::uint64_t size;
     const char *sha256;
+    const char *indexSha256;
 };
 inline constexpr Pin pin{
 #include "hd_ui_pin.inc"

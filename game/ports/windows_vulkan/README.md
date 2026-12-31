@@ -2,11 +2,32 @@
 
 This directory contains the Windows build entry and Windows-specific checks. The player requires Vulkan 1.2 but does not require hardware ray tracing. The separate RT capability probe is not a launch check.
 
+`tools/ci/windows-vk.ps1 -OutputDir <dir>` packages x64 by default; pass
+`-Architecture arm64` for a native Windows ARM64 executable and DLL set. ARM64
+uses the VS 2022 ARM64 C++ cross tools on a Windows 2022 x64 host, pinned SDL2
+2.32.10 source, SDL_mixer 2.8.1 with its pinned codec submodules, and the
+official libmpv 0.42.0 aarch64 LGPL build. The script verifies every packaged
+EXE/DLL's PE machine before writing its checksum manifest. ARM64 builds need
+`Microsoft.VisualStudio.Component.VC.Tools.ARM64` installed in the runner's
+Visual Studio instance; the Vulkan SDK compiler remains a host x64 tool.
+
 See the [shared launcher](../../../launcher/README.md) for state, packages, and verification.
 The normal no-argument player entry opens the [Windows launcher](../../../launcher/ports/windows/launcher.cpp). It remembers the
 selected original `gamedata` directory per user and starts the existing player
-with that directory; it does not import a `pal4data` package. Any command-line
+with that directory; it can export `.pal4data` directly without importing it. Any command-line
 arguments bypass the launcher unchanged, including automated and hidden runs.
+
+**数据与存档 → 导出游戏数据包（.pal4data）** uses the selected local Steam or
+CubeGame installation. Pick the original `gamedata` folder if prompted, then
+choose a new output filename. No standalone DataMaker, Python, Steam login
+or game download is required. Saves and paired previews from the neighboring
+`save` directory are opt-in. The exporter checks the 85 original CPKs, packages
+loose audio without transcoding and includes the pinned HD UI, not custom mods.
+If no matching UI is installed, only that UI is downloaded and verified.
+Allow about 4 GB at the destination plus 866 MiB of temporary space for loose
+audio. **取消导出** discards the partial package; existing files are not replaced.
+Use a receiving launcher that supports `Music.cpk`.
+
 The settings button opens the existing title settings screen directly.
 Use **渲染缩放** there to set the 3D scene to 50%, 67%, 75%, 85% or 100%
 of each output dimension. The default is 100%; UI resolution is unchanged.

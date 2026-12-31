@@ -38,6 +38,11 @@ std::wstring InstallEnvironment(const fs::path &zip, const launcher::UpdateManif
     } else {
         vars[prefix + L"EXE"] = exe.native();
         vars[prefix + L"PID"] = std::to_wstring(pid);
+#if defined(_M_ARM64) || defined(__aarch64__)
+        vars[prefix + L"ARCH"] = L"arm64";
+#else
+        vars[prefix + L"ARCH"] = L"x64";
+#endif
 #ifdef PAL4_INSTALL_TEST_DRIVER
         vars[prefix + L"TEST"] = L"1";
 #endif

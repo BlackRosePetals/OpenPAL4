@@ -1,4 +1,5 @@
 #include "launcher/ports/windows/launcher.h"
+#include "launcher/ports/windows/data_export.h"
 #include "launcher/ports/windows/hd_ui.h"
 #include "launcher/ports/windows/lan_page.h"
 #include "launcher/ports/windows/jobs.h"
@@ -12,6 +13,40 @@
 namespace fs = std::filesystem;
 using namespace pal4::sdl_game;
 using namespace pal4::sdl_game::windows;
+
+void TestExportGuards(const fs::path &root) {
+    const auto source = root / L"原版游戏/gamedata";
+    fs::create_directories(source);
+    const auto target = root / L"保留.pal4data";
+    std::ofstream(target, std::ios::binary).put('K');
+    Worker worker;
+    auto reject = [&](const fs::path &path, std::string_view reason) {
+        try {
+            ExportPackage({source, {}, path, false}, worker);
+        } catch (const std::runtime_error &e) {
+            if (std::string_view(e.what()).find(reason) != std::string_view::npos)
+                return;
+            throw;
+        }
+        throw std::runtime_error("unexpected export success");
+    };
+    reject(target, "文件已存在");
+    reject(root / "wrong.zip", ".pal4data");
+    worker.cancelled = true;
+    reject(root / "cancel.pal4data", "已取消导出");
+    if (std::ifstream(target, std::ios::binary).get() != 'K' || fs::exists(root / "cancel.pal4data"))
+        throw std::runtime_error("export replaced or published a file");
+    for (const auto &entry : fs::directory_iterator(root))
+        if (entry.path().filename().wstring().starts_with(L".openpal4-"))
+            throw std::runtime_error("leaked export stage");
+    View view;
+    view.exporting = true;
+    if (Label(Exit, view) != L"取消导出")
+        throw std::runtime_error("export cancel action missing");
+    fs::remove(target);
+    fs::remove(source);
+    fs::remove(source.parent_path());
+}
 
 void TestLanPage() {
     const fs::path root = L"C:\\pal4 test\\仙剑四";
@@ -205,7 +240,13 @@ void TestThemePreferences() {
 
 void TestUpdateSources(const fs::path &root) {
     using update::TrustedRedirect;
+#if defined(_M_ARM64) || defined(__aarch64__)
+    const auto manifests = pal4::launcher::updates::Manifests("windows-arm64");
+    const std::string json = R"({"platform":"windows-arm64","versionName":"1.0.0","tag":"windows-arm64-v1.0.0","file":"OpenPAL4-Windows-VK-1.0.0-arm64.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
+#else
     const auto manifests = pal4::launcher::updates::Manifests("windows");
+    const std::string json = R"({"platform":"windows","versionName":"1.0.0","tag":"windows-v1.0.0","file":"OpenPAL4-test.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
+#endif
     const auto cnb = Wide(manifests[0]);
     const auto github = L"https://github.com/betesla/OpenPAL4/releases/download/windows-v1.0.0/OpenPAL4-test.zip";
     const auto cdn = L"https://asset.cnb.cool/a?sig=test";
@@ -223,7 +264,6 @@ void TestUpdateSources(const fs::path &root) {
 
     Worker worker;
     using Bytes = std::vector<unsigned char>;
-    const std::string json = R"({"platform":"windows","versionName":"1.0.0","tag":"windows-v1.0.0","file":"OpenPAL4-test.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
     std::vector<std::string> calls;
     auto check = update::Check(worker, [&](const auto &url, auto, const auto &, const auto &) {
         calls.push_back(url);
@@ -284,9 +324,37 @@ void TestUiDiscovery(const fs::path &root) {
     fs::remove_all(root);
 }
 
-int main(int argc, char **argv) {
+int wmain(int argc, wchar_t **argv) {
+    // Optional real-install round trip. Never write to a player's install.
+    if ((argc == 5 || argc == 6) && std::wstring_view(argv[1]) == L"--export-data") {
+        const auto target = fs::absolute(argv[4]);
+        if (fs::exists(target) || (argc == 6 && std::wstring_view(argv[5]) != L"--with-saves")) return 2;
+        auto work = ExportAsync({fs::absolute(argv[2]), fs::absolute(argv[3]), target, argc == 6});
+        std::string last;
+        while (!work->finished.load(std::memory_order_acquire)) {
+            Sleep(250);
+            std::lock_guard lock(work->statusMutex);
+            if (work->status != last) std::cout << (last = work->status) << std::endl;
+        }
+        if (!work->error.empty()) std::cerr << work->error << '\n';
+        return work->error.empty() && fs::is_regular_file(target) ? 0 : 1;
+    }
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--verify-data") {
+        auto root = fs::absolute(argv[3]);
+        if (!fs::create_directory(root)) return 2;
+        pal4::launcher::DataLocations where{root, root / "save"};
+        std::ifstream input(fs::path(argv[2]), std::ios::binary);
+        try {
+            const auto result = pal4::launcher::ImportDataPackage(where, input, true);
+            std::cout << "slots=" << result.savedSlots << '\n';
+            return pal4::launcher::DataReady(where) ? 0 : 1;
+        } catch (const std::exception &error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
     // Optional online smoke test, never invoked by the offline CTest suite.
-    if (argc == 3 && std::string_view(argv[1]) == "--download-hd-ui") {
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--download-hd-ui") {
         const auto target = fs::absolute(argv[2]);
         if (fs::exists(target)) return 2;
         const auto work = InstallHdUiAsync(target);
@@ -311,6 +379,7 @@ int main(int argc, char **argv) {
     if (!fs::create_directory(root))
         throw std::runtime_error("cannot isolate contract");
     TestUpdateSources(root);
+    TestExportGuards(root);
     TestUiDiscovery(root / "ui-test");
     if (MissingWindowsData(root) != L"PALActor.cpk、script.cpk、ui.cpk、database.cpk、2d.cpk")
         throw std::runtime_error("missing data");

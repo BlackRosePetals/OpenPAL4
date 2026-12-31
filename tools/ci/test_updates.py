@@ -64,6 +64,21 @@ class Updates(unittest.TestCase):
         self.index.write_bytes(json.dumps(info).encode())
         u.promote(port, states or self.states(port), info, self.index)
 
+    def test_arm64_channels_are_distinct(self):
+        for port, package in (("linux", "OpenPAL4-Linux-arm64.tar.gz"),
+                              ("windows", "OpenPAL4-Windows-VK-0.2.5-arm64.zip")):
+            arm = port + "-arm64"
+            info = dict(manifest(arm, "0.2.5"), file=package)
+            self.publish(info)
+            self.assertEqual(u.order(arm, info), (0, 2, 5))
+            for changes in ({"file": package.replace("arm64", "x64")},
+                            {"platform": port}, {"tag": port + "-v0.2.5"}):
+                with self.assertRaises(ValueError):
+                    u.validate(arm, dict(info, **changes))
+            with self.assertRaises(ValueError):
+                u.validate(port, dict(info, platform=port, tag=port + "-v0.2.5"))
+            self.assertTrue(all(old is None for _, old in self.states(port)))
+
     def test_linux_desktop_channel(self):
         linux = manifest("linux", "0.1.1")
         u.validate("linux", linux)

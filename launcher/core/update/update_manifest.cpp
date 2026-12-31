@@ -266,7 +266,12 @@ UpdateManifest ParseManifest(std::string_view json, Platform platform) {
             Bad();
     } else if (platform == Platform::windows) {
         if (m.platform != "windows" || !m.file.starts_with("OpenPAL4-") || !m.file.ends_with(".zip") ||
-            m.tag != "windows-v" + m.version)
+            m.file.ends_with("-arm64.zip") || m.tag != "windows-v" + m.version)
+            Bad();
+    } else if (platform == Platform::windows_arm64) {
+        if (m.platform != "windows-arm64" ||
+            m.file != "OpenPAL4-Windows-VK-" + m.version + "-arm64.zip" ||
+            m.tag != "windows-arm64-v" + m.version)
             Bad();
     } else {
         if (channel.empty() || m.platform != channel || !f.contains("versionCode") || stringValue["versionCode"])

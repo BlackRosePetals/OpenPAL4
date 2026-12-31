@@ -1,0 +1,146 @@
+name: Desktop ARM64 VK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'game/**'
+      - '!game/ports/**'
+      - 'game/ports/cmake/**'
+      - 'game/ports/common/**'
+      - 'game/ports/windows_vulkan/**'
+      - 'game/ports/linux/**'
+      - 'launcher/**'
+      - '!launcher/ports/**'
+      - 'launcher/ports/windows/**'
+      - 'launcher/ports/linux/**'
+      - '!launcher/versions/**'
+      - 'launcher/versions/core.txt'
+      - 'launcher/versions/windows.txt'
+      - 'launcher/versions/linux.txt'
+      - 'launcher/versions/hd-ui.json'
+      - 'tools/portable/pal4_*.py'
+      - 'tools/portable/package_sound.py'
+      - 'tools/ci/desktop_arm64.py'
+      - 'tools/ci/windows-vk.ps1'
+      - 'tools/ci/linux.sh'
+      - 'assets/branding/**'
+      - '.github/workflows/vk-desktop-arm64.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [both, linux-arm64, windows-arm64]
+        default: both
+        description: ARM64 release target
+      publish:
+        type: boolean
+        description: Publish the selected version(s) to CNB and GitHub and promote OTA
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON((inputs.target && inputs.target != 'both' && format('["{0}"]', inputs.target)) || '["linux-arm64","windows-arm64"]') }}
+    runs-on: ${{ matrix.channel == 'linux-arm64' && 'ubuntu-24.04-arm' || 'windows-2022' }}
+    timeout-minutes: 180
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CHANNEL: ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check launcher and update contracts
+        shell: bash
+        run: |
+          python -B launcher/ui/generate.py --check
+          python -B launcher/tests/test_home_layout.py
+          python -B -m unittest discover -s tools/ci -p test_updates.py
+      - name: Build native Linux arm64
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config glslang-tools libvulkan-dev libsdl2-dev libsdl2-mixer-dev libmpv-dev libcurl4-openssl-dev libssl-dev ca-certificates python3-tk xvfb xauth
+          bash tools/ci/linux.sh "$RUNNER_TEMP/raw"
+      - name: Cross-build native Windows ARM64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/ci/windows-vk.ps1 -Architecture arm64 -OutputDir "$env:RUNNER_TEMP/raw"
+      - name: Validate native binaries and create OTA package
+        shell: bash
+        run: python -B tools/ci/desktop_arm64.py "$CHANNEL" "$RUNNER_TEMP/package" --raw "$RUNNER_TEMP/raw"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: OpenPAL4-VK-${{ matrix.channel }}-${{ github.sha }}
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  release:
+    needs: build
+    if: github.repository == 'betesla/OpenPAL4' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency:
+      group: desktop-arm64-production
+      cancel-in-progress: false
+    environment: cnb-production
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Only version changes or explicit main releases
+        id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          channels=()
+          for port in linux windows; do
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              git cat-file -e "$BEFORE^{commit}"
+              if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- "launcher/versions/$port.txt"; then continue; fi
+            elif [[ "$TARGET" != both && "$TARGET" != "$port-arm64" ]]; then
+              continue
+            fi
+            channels+=("$port-arm64")
+          done
+          echo "channels=${channels[*]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.plan.outputs.channels != ''
+        with:
+          pattern: OpenPAL4-VK-*-arm64-${{ github.sha }}
+          path: dist
+      - name: Recheck packages before publishing
+        if: steps.plan.outputs.channels != ''
+        env:
+          CHANNELS: ${{ steps.plan.outputs.channels }}
+        run: |
+          for channel in $CHANNELS; do
+            python -B tools/ci/desktop_arm64.py "$channel" "dist/OpenPAL4-VK-$channel-$GITHUB_SHA"
+          done
+      - name: Verify both mirrors and promote architecture-specific updates
+        if: steps.plan.outputs.channels != ''
+        env:
+          CHANNELS: ${{ steps.plan.outputs.channels }}
+          GH_TOKEN: ${{ github.token }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          if [[ -z "$CNB_TOKEN" ]]; then
+            echo "::error::No CNB_TOKEN configured. Publish the verified artifacts from the trusted release machine."
+            exit 1
+          fi
+          for channel in $CHANNELS; do
+            python -B tools/ci/promote_update.py "$channel" "dist/OpenPAL4-VK-$channel-$GITHUB_SHA/$channel.json" --publish "$GITHUB_SHA"
+          done

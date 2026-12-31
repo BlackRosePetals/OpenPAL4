@@ -1,6 +1,7 @@
 #include "launcher/core/update/update_manifest.h"
 #include <stdexcept>
 #include <string>
+#include <utility>
 using namespace pal4::launcher;
 int main() {
     const std::string sha(64, 'a');
@@ -41,6 +42,26 @@ int main() {
         ParseManifest(json("windows", "0.1.2", "OpenPAL4-Windows.zip", "windows-v0.1.2"), Platform::windows);
     if (w.platform != "windows")
         throw std::runtime_error("windows channel");
+    const auto armWindows = json("windows-arm64", "0.1.2",
+                                 "OpenPAL4-Windows-VK-0.1.2-arm64.zip", "windows-arm64-v0.1.2");
+    if (ParseManifest(armWindows, Platform::windows_arm64).platform != "windows-arm64")
+        throw std::runtime_error("Windows ARM64 channel");
+    for (const auto &[value, expected] : {
+             std::pair{armWindows, Platform::windows},
+             std::pair{json("windows", "0.1.2", "OpenPAL4-Windows.zip", "windows-v0.1.2"),
+                       Platform::windows_arm64},
+             std::pair{json("windows", "0.1.2", "OpenPAL4-Windows-VK-0.1.2-arm64.zip", "windows-v0.1.2"),
+                       Platform::windows},
+             std::pair{json("windows-arm64", "0.1.2", "OpenPAL4-Windows-VK-0.1.2-x64.zip", "windows-arm64-v0.1.2"),
+                       Platform::windows_arm64},
+             std::pair{json("windows-arm64", "0.1.2", "OpenPAL4-Windows-VK-0.1.2-arm64.zip", "windows-v0.1.2"),
+                       Platform::windows_arm64}}) {
+        bool rejected = false;
+        try { (void)ParseManifest(value, expected); }
+        catch (const std::invalid_argument &) { rejected = true; }
+        if (!rejected)
+            throw std::runtime_error("Windows cross-architecture update accepted");
+    }
     const auto win = ParseManifest(
         addFields(json("windows", "0.1.3", "OpenPAL4-Windows.zip", "windows-v0.1.3"),
                   R"("coreVersion":"1.9.0","portVersion":"0.1.3")"), Platform::windows);

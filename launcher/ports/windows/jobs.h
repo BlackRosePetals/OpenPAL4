@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -19,6 +20,8 @@ struct Worker {
     Result result;
     pal4::launcher::DataImportResult imported;
     std::string error;
+    std::mutex statusMutex;
+    std::string status;
 };
 
 namespace update {

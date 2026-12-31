@@ -11,7 +11,8 @@ from release_assets import verify_public
 from release_git import HOSTS, git, ref_sha
 
 CHANNEL = "refs/heads/updates"
-PORTS = ("android", "switch", "windows", "linux", "ios", "macos-arm64", "macos-x86_64")
+DESKTOP_ARM64 = ("windows-arm64", "linux-arm64")
+PORTS = ("android", "switch", "windows", "linux", "ios", "macos-arm64", "macos-x86_64", *DESKTOP_ARM64)
 
 
 def version(value):
@@ -32,7 +33,7 @@ def port_version(info):
 
 def order(port, info):
     value = port_version(info)
-    if port in ("windows", "switch", "linux"):
+    if port in ("windows", "switch", "linux", *DESKTOP_ARM64):
         return version(value)
     code = info["versionCode"]
     if type(code) is not int or not 1 <= code <= 2100000000:
@@ -51,13 +52,16 @@ def validate(port, info):
     files = {"android": f"OpenPAL4-Android-{v}-arm64-update.apk",
              "switch": f"OpenPAL4-Switch-{v}.nro",
              "linux": "OpenPAL4-Linux-x86_64.tar.gz",
+             "linux-arm64": "OpenPAL4-Linux-arm64.tar.gz",
+             "windows-arm64": f"OpenPAL4-Windows-VK-{v}-arm64.zip",
              "ios": f"OpenPAL4-{v}-{n}-iOS-arm64-unsigned.ipa",
              "macos-arm64": "OpenPAL4-macOS-AppleSilicon.zip",
              "macos-x86_64": "OpenPAL4-macOS-Intel.zip"}
     if port == "windows":
-        if info.get("platform") != port or not re.fullmatch(r"OpenPAL4-[A-Za-z0-9._-]+\.zip", info["file"]):
+        if (info.get("platform") != port or not re.fullmatch(r"OpenPAL4-[A-Za-z0-9._-]+\.zip", info["file"])
+                or "arm64" in info["file"].lower() or "aarch64" in info["file"].lower()):
             raise ValueError("Invalid Windows package")
-    elif info["file"] != files[port] or (port in ("switch", "linux") and info.get("platform") != port):
+    elif info["file"] != files[port] or (port in ("switch", "linux", *DESKTOP_ARM64) and info.get("platform") != port):
         raise ValueError("Unexpected package")
     if (info["tag"] != tag or type(info["size"]) is not int or not 0 < info["size"] <= (512 << 20)
             or not re.fullmatch("[0-9a-f]{64}", info["sha256"])):
