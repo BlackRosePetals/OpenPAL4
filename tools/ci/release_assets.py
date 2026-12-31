@@ -55,6 +55,11 @@ def publish(remote, sha, manifest, assets):
             "Source: " + sha)
     if platform != "switch":
         body = manifest.get("releaseNotes", "") + "\n\nSource: " + sha
+    return publish_page(remote, sha, tag, title, body, assets)
+
+
+def publish_page(remote, sha, tag, title, body, assets):
+    """Upload immutable files. Only the verified aggregate will become Latest."""
     if remote == CNB:
         from cnb_release import Client, publish_release
         return publish_release(Client(os.environ["CNB_TOKEN"]), tag, sha, assets, name=title, body=body)

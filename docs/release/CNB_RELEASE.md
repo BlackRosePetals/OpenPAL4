@@ -2,49 +2,62 @@
 
 源码主仓库：[CNB OpenPAL4/OpenPAL4](https://cnb.cool/OpenPAL4/OpenPAL4)。[GitHub](https://github.com/betesla/OpenPAL4) 是构建与下载回退仓库。发布脚本只接受这两个目标。Gitee 仅保留旧客户端使用的历史附件、清单和兼容标签，Switch 停在 0.1.10，不再上传、同步或回读。只从公开仓库工作，不从内部工作区推送。
 
-## 生产流程
+## 日常发布：一张全平台下载表
 
-1. 在主仓库提交并推送 main。在公开 CNB 克隆的 main 运行 `python -B tools/ci/release_git.py`，仅将已在 CNB 公开的分支头快进到 GitHub，触发构建。发布进程使用 `CNB_TOKEN` 和 `GH_TOKEN` 两个环境变量，不把凭据写入仓库。
-2. Switch 使用成功的 GitHub Actions Switch VK main 运行编号：`python -B tools/ci/switch_release.py RUN_ID`。该入口验证来源、NRO 版本和内置证书，在可信发布机自动生成 HOME NSP；两个站点的双包及校验文件回读成功后才推进 OTA。绿色构建不等于发布。
-3. 其他平台用 `python -B tools/ci/promote_update.py CHANNEL PATH_TO_INDEX --publish FULL_COMMIT_SHA [--package FILE] [--asset EXTRA]`。可重复指定其他附件；主包和清单会自动包含。Android 正式签名包开启 `-Ppal4OnlineUpdates=true`，Apple 正式包开启 `-DPAL4_APPLE_UPDATES=ON`。使用已签名或对应平台核验完毕的正式产物。
-4. 工具核验两个公开 main 的来源、旧版和标签冲突，先发布 CNB Release 附件，再发布 GitHub 的相同附件。逐文件匿名回读通过后，才快进两端的 updates 分支，其他频道不变。中断后用同一份包重跑，不覆盖原标签或同名文件。
-5. 九个频道为 android、windows、windows-arm64、linux、linux-arm64、switch、ios、macos-arm64、macos-x86_64。更新源顺序、清单和附件模板统一在 `launcher/core/update/generate_sources.py`，改后运行该脚本生成 C++ / Java / Python 绑定，并加 `--check` 验证。客户端先取 CNB，失败再试 GitHub；用户取消不重试。下载必须满足同一清单的大小和 SHA-256。
+- R 是整期编号（launcher/versions/release.txt），与 Core（core.txt）和各系统的 Port（系统名.txt）分别递增。
+  Android、iOS、macOS、HarmonyOS 另有平台包递增号（-code.txt）。同一系统的两个 CPU 架构使用相同 Port。
+- Core 变化时七个系统全部重编；只有 Port 变化时只重编对应系统；只发新 R 时不重编游戏。
+  其他系统从原始发布标签取回包，核对 SHA-256 和大小，原样放到新页面，表格标出沿用的 R 号。
+  不修改旧文件的内置版本，不从历史 Actions 临时包猜测旧版本。普通源码 CI 不等于正式发布。
+- 两站标签均为 R数字；包名为 OpenPAL4-系统-架构[-类型]-C内核-P移植.ext，x64 表示 x86_64，arm64 表示 AArch64。
+  Windows/Linux/macOS 各两种架构，Android 正式 APK、iOS 自签 IPA、HarmonyOS 自签 HAP、
+  Switch HOME NSP 及 hbmenu NRO，共 11 个安装包。另有 SHA256SUMS.txt、release.json 和 altstore.json。
+- R1 是旧协议的最后一跳。原九个 updates/<channel>.json 保留指向 0.2.6 的旧标签和旧包名，
+  旧客户端先升级到 R1；新客户端读取 updates/<channel>-release.json。不要删除旧标签、覆盖同名文件、
+  把旧清单直接改成 R 标签，或再运行旧单平台发布命令代替整期发布。
+- 九个频道为 android、windows、windows-arm64、linux、linux-arm64、switch、ios、macos-arm64、macos-x86_64。
+  先 CNB 后 GitHub，核验平台、架构、大小和 SHA-256。桌面 Windows/Linux 与 Switch 在两项均不降级且至少一项升高时更新；
+  Android 和 Apple 的安装顺序使用系统包递增号。Switch OTA 只替换 NRO；HarmonyOS 无启动器 OTA。
 
-## Windows / Linux 桌面 ARM64
+### 操作顺序
 
-`Desktop ARM64 VK` 在 main 推送时自动构建；只在对应 `launcher/versions/{windows,linux}.txt` 变更时发布新版本。
-首次发布或单独补发可在 main 手动运行，选择平台并开启 `publish`。普通手动运行只生成可下载的 Actions 产物。
-Windows 使用 windows-2022 交叉编译；Linux 使用 ubuntu-24.04-arm 原生编译。ARM64 与同系统 x64 共用端版本，不共用附件、标签或清单：
+1. 在公开仓库更新 launcher/versions/release-notes.txt，再运行以下命令之一（Python 3.11+）。
+   命令同步递增整期编号和需重编的原生包递增号，补 Android 历史；可在同一命令指定多个 --port。
+   改动系统特有说明时，同时维护 Switch 和 Apple 构建说明。
 
-| 通道 | 标签 | 包名 |
-| --- | --- | --- |
-| windows-arm64 | windows-arm64-vVERSION | OpenPAL4-Windows-VK-VERSION-arm64.zip |
-| linux-arm64 | linux-arm64-vVERSION | OpenPAL4-Linux-arm64.tar.gz |
+~~~text
+python -B tools/ci/release_catalog.py --core 0.2.7
+python -B tools/ci/release_catalog.py --port windows 0.2.7
+python -B tools/ci/release_catalog.py --port linux 0.2.7 --port macos 0.2.7
+python -B tools/ci/release_catalog.py
+~~~
 
-构建任务只读。发布任务使用 cnb-production 环境的 CNB_TOKEN 和工作流临时 GitHub token。
-在可信发布机补发时，下载同一 main 提交的 OpenPAL4-VK-CHANNEL-SHA 产物到 DIR，
-运行 `python -B tools/ci/desktop_arm64.py CHANNEL DIR` 复核后执行
-`python -B tools/ci/promote_update.py CHANNEL DIR/CHANNEL.json --publish SHA`。
-只重试原产物，不用重新编译的同版文件覆盖。旧 x64 频道不变。
+2. 推送公开 CNB main，在同一干净克隆运行 python -B tools/ci/release_git.py，快进 GitHub。
+   两站 main 与发布提交的来源必须可核验。不要从内部工作区镜像。版本文件触发各端 Actions；
+   Full platform release 工作流只等待选中端、所需 ARM64 任务和 host 契约，普通手动运行只核验。
+3. 生产发布需要具备 GH_TOKEN、CNB_TOKEN 和 gh 的可信发布机。先不加 --publish 预演；
+   确认后复用同一工作目录追加 --publish。签名和密钥不写入仓库，也不作为 Actions artifact。
+   对于仅复用历史包的系统，无需对应 SDK 或签名机。
 
-## Switch 双包发布
+~~~text
+python -B tools/ci/release_pipeline.py --sha 完整公开提交 --wait --work 仓库外缓存目录 --android-apk 已签名正式APK
+~~~
 
-从 0.2.2 开始，同一标签同时提供 `OpenPAL4-HOME-版本.nsp`（首次安装）和
-`OpenPAL4-Switch-版本.nro`（hbmenu / 后续 OTA）。`latest.json` 与 `updates/switch.json`
-仍只指向 NRO。NSP 独立附带同名 `.sha256`，不改写原有清单或 SHA256SUMS.txt。
+4. Android 更新时使用与上版相同的签名和 org.pal4.port 包名，开启 pal4OnlineUpdates，
+   设置 PAL4_ANDROID_CERT_SHA256 并在 PATH 提供 apksigner、aapt。CI 的 org.pal4.port.ci 不能发布。
+   可用 PAL4_ANDROID_RELEASE_BUILDER 指定本机正式构建程序，入参依次为提交 SHA 和目标 APK 绝对路径。
+   Switch 更新需要可信 Windows/WSL 机器的 [HOME 工具链](../../tools/switch_home/README.md)，用户目录
+   .openpal4/switch-release.json 中配置 keys 及可选 cache；保留按 NRO 哈希校验的 NSP 缓存，重试禁止重造随机包。
+5. 如要全自动发布，使用只允许受信任 main 的 cnb-production 环境和 CNB_TOKEN Secret，
+   配置隔离生产 runner 的仓库变量 PAL4_RELEASE_RUNNER，runner 提供 Git Bash、上述工具、
+   PAL4_RELEASE_CACHE 及所需本地签名程序。未配置时仅运行只读验证，生产发布在本机执行。
+6. 发布器核对两站源码、旧清单、不可变版本和附件；两站全量回读通过后设为 Latest，
+   然后一次提交九个更新清单、总目录和 iOS 订阅信息到 updates，逐站快进并匿名回读。
+   中断后在原提交和缓存目录重试。若其他发布已抢先推进则先检查，不强推、不删除旧附件。
 
-- 使用装有 [HOME 工具链](../../tools/switch_home/README.md) 的可信 Windows/WSL 发布机，Python 3.11+。
-  在用户目录 `.openpal4/switch-release.json` 配置 `keys`（本机打包文件绝对路径）及可选 `cache`
-  （WSL 可访问的本机持久目录），也可用 `PAL4_SWITCH_KEYS` 和 `PAL4_SWITCH_HOME_CACHE` 覆盖。
-  不提交该配置或打包文件，不把它们放入构建产物。配置一次后使用原发布命令，无需另行打包。
-- 主入口与通用双站发布入口共用同一逻辑。内置 NRO 的回读哈希必须等于本次正式 NRO。
-  在首次写入标签前，按版本和 NRO SHA-256 缓存 NSP、校验文件及本地回读记录。不要清理正在发布的缓存；
-  中断后原命令重跑，禁止重新随机打包替换同名附件。换机应恢复原缓存。只公开 NSP 和校验文件，
-  不上传中间目录或 verification.json。同版本复核仅补缺失附件，已有同名文件冲突则停止。
-- 普通 GitHub 托管机只检查契约。若使用 Actions 代替本地发布，须为受保护的生产工作流单独配置可信、
-  隔离的 Windows 发布机标签（仓库变量 `SWITCH_HOME_RUNNER`）、Git Bash、gh、上述本机配置和
-  cnb-production 的 CNB_TOKEN。不要将持有打包文件的机器开放给不受信任的工作流。
-  未启用时在已授权的本地发布机使用上述同一入口，不能降级为仅发布 NRO。
+~~~text
+python -B -m unittest discover -s tools/ci -p "test_*.py"
+~~~
 
 ## 单站历史导入（不是日常发布入口）
 
@@ -52,7 +65,7 @@ Windows 使用 windows-2022 交叉编译；Linux 使用 ubuntu-24.04-arm 原生�
 
 从仓库根运行，使用 Python 3.9+ 标准库；推进更新还需要支持 `GIT_CONFIG_COUNT` 的 Git。通过 CI 密钥或本机进程环境注入 `CNB_TOKEN`（读取仓库代码、读取和写入 Release；推进需允许写入 `updates`）。不要将令牌、预签名 URL 或完整上传响应写入命令、工件或日志。
 
-## 发布与复核
+### 历史单站发布与复核
 
 以下是 Windows 和 Ubuntu 都可用的单行命令。将 `COMMIT_SHA` 和文件路径替换为实际值。
 
@@ -64,7 +77,7 @@ python -B tools/ci/cnb_release.py --channel switch --index dist/latest.json --co
 
 没有 OTA 清单的独立 Release 用 `--tag TAG --commit COMMIT_SHA --asset PATH`，不能用 `--promote`。自动化也可在 `tools/ci` 模块搜索路径下调用 `cnb_release.Client(token)`、`publish_release(client, tag, commit, assets)` 或 `publish_channel(client, channel, index, commit, assets, promote=True)`。函数返回 Release 记录，不要整条打印。
 
-## 一致性和失败恢复
+### 历史单站一致性和失败恢复
 
 1. 按 [CNB 官方 Swagger](https://api.cnb.cool/swagger.json) 用 Bearer 访问 `api.cnb.cool`。已存在的标签必须指向指定提交。对缺失附件请求永久、禁止覆盖的预签名地址，独立 PUT 后确认。认证请求不跟随重定向，存储 PUT 不发送 Bearer。
 2. 通过 `https://cnb.cool/OpenPAL4/OpenPAL4/-/releases/download/<tag>/<file>` 匿名下载每个指定附件，流式复核大小和 SHA-256。已存在的同名永久附件必须完全一致，发现冲突先停止，不删除或替换。发布并非事务，失败可能留下部分附件；在源包不变的前提下重跑，可补齐缺失项。
