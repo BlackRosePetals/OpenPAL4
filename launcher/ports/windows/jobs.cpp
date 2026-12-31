@@ -18,6 +18,9 @@
 #ifndef PAL4_LAUNCHER_VERSION
 #define PAL4_LAUNCHER_VERSION ""
 #endif
+#ifndef PAL4_CORE_VERSION
+#define PAL4_CORE_VERSION ""
+#endif
 namespace pal4::sdl_game::windows {
 std::wstring Wide(std::string_view s) {
     if (s.empty())
@@ -140,7 +143,7 @@ Result Check(Worker &worker, const Fetch &fetch) {
     constexpr auto channel = "windows";
     constexpr auto platform = pal4::launcher::Platform::windows;
 #endif
-    for (const auto &url : pal4::launcher::updates::Manifests(channel)) {
+    for (const auto &url : pal4::launcher::updates::Manifests(std::string(channel) + "-release")) {
         CheckCancelled(worker);
         try {
             auto data = fetch(url, 4096, {}, worker);
@@ -152,7 +155,7 @@ Result Check(Worker &worker, const Fetch &fetch) {
             Result result;
             result.manifest = pal4::launcher::ParseManifest(
                 {reinterpret_cast<const char *>(data->data()), data->size()}, platform);
-            result.available = pal4::launcher::NewerVersion(result.manifest.version, portVersion);
+            result.available = pal4::launcher::UpdateAvailable(result.manifest, portVersion, PAL4_CORE_VERSION);
             return result;
         } catch (const std::exception &) {
             CheckCancelled(worker);

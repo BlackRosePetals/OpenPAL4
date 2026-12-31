@@ -26,6 +26,11 @@ std::array<Vertex, 3> Triangle(float x, float y, float z) {
 int main(int argc, char** argv) try {
     Check(!AllowParticleInstances(true,"HBP-AL00","Maleoon 910") &&
           !AllowParticleInstances(true,"HUAWEI HBP-AL00","Maleoon 910") &&
+          !AllowParticleInstances(true,"ALN-AL00","Maleoon 910") &&
+          !AllowParticleInstances(true,"HUAWEI ALN-AL00","Maleoon 910") &&
+          AllowParticleInstances(true,"ALN-AL00","Maleoon 920") &&
+          AllowParticleInstances(true,"ALN-AL00A","Maleoon 910") &&
+          AllowParticleInstances(false,"ALN-AL00","Maleoon 910") &&
           AllowParticleInstances(true,"HBP-AL00","maleoon 910") &&
           AllowParticleInstances(true,"HBP-AL00","Maleoon 910 Plus") &&
           AllowParticleInstances(true,"other","Maleoon 910") &&

@@ -2,6 +2,7 @@
 
 #include "../../app/combat/factory.h"
 #include "core/combat/bootstrap.h"
+#include "core/scene/scene_stunt_recovery.h"
 #include "ui/game/dialog_assets.h"
 #include <array>
 #include <iosfwd>
@@ -27,6 +28,7 @@ public:
     bool ApplySceneRecovery(std::int32_t skill,unsigned selected,bool whole_party);
     bool SupportsSceneMagic(std::int32_t magic) const;
     bool ApplySceneMagic(std::int32_t magic,unsigned caster,unsigned selected);
+    portable::SceneStuntResult SceneStunt(std::uint32_t key,unsigned caster,std::optional<unsigned> target);
     std::unique_ptr<portable::IChapterCombatApplication> Create();
     void Retire(portable::IChapterCombatApplication&);
     void Tick(float elapsed,const std::function<void(std::uint32_t)>& observeEnd={});

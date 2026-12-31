@@ -40,7 +40,6 @@
 #include "ui/rmlui/rmlui_forge.h"
 #include "core/session/foundry_state.h"
 #include "../../ui/rmlui/rmlui_chapter_poetry.h"
-#include <SDL_mixer.h>
 #include "../../ui/rmlui/rmlui_save_point.h"
 #include "test_gob_pickup.h"
 #include "core/scene/scene_interaction.h"
@@ -96,8 +95,10 @@
 #include "sdl_global_state.h"
 #include "core/session/story_synchronizer.h"
 #include "media/audio/audio.h"
+#include "media/audio/mixer_levels.h"
 #include "media/audio/music_asset.h"
 #include "audio_bindings.h"
+#include "title_audio.h"
 #include "frame_platform.h"
 #include "graphics_context.h"
 #include "ui_frame_service.h"
@@ -119,6 +120,7 @@
 #include <RmlUi/Core.h>
 #include "../combat/combat_pointer_dispatch.h"
 #include "sdl_gamepad.h"
+#include "status_input.h"
 #ifdef __ANDROID__
 #include "android_gamepads.h"
 #endif
@@ -515,7 +517,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             bool settingsMenuOpen{};
             const auto displayOwner=settingsPlatform->SystemOwnsDisplay()
                 ?pal4::rmlui::DisplaySettingsOwnership::system:pal4::rmlui::DisplaySettingsOwnership::app;
-            auto playerSettings=pal4::rmlui::CreatePlayerSettingsView(vulkanPlatform->UiContext(),uiAssets,displayOwner);
+            std::unique_ptr<TitleAudio> menu_audio;
+            const auto titleClick=[&]{if(menu_audio)menu_audio->Click(o.data,h.trace);};
+            auto playerSettings=pal4::rmlui::CreatePlayerSettingsView(vulkanPlatform->UiContext(),uiAssets,displayOwner,titleClick);
             rmlViews.SetPictureUnlocked(std::bit_cast<std::int32_t>(h.global_settings->Word(0x28u))>0);
             RmlChapterUi ui(h,rmlViews);
             bool shopFoundryRequested{};
@@ -681,14 +685,8 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             std::string testQuizResultText;
             unsigned testTitleAfterQuizMoves{};
 #endif
-            std::unique_ptr<Mix_Chunk,decltype(&Mix_FreeChunk)> quizSound(nullptr,&Mix_FreeChunk);
-            int quizSoundChannel=-1;
-            std::unique_ptr<Media> media;std::unique_ptr<Audio> menu_audio;
-            const auto applyPlayerAudio=[](float music,float sound){
-                Mix_VolumeMusic(int(std::lround(music*MIX_MAX_VOLUME)));
-                Mix_Volume(-1,int(std::lround(sound*MIX_MAX_VOLUME)));
-            };
-            VulkanPlayerOptions playerOptions(h,applyPlayerAudio,settingsPlatform->ControllerDescription());
+            std::unique_ptr<Media> media;
+            VulkanPlayerOptions playerOptions(h,ApplyActiveMixerLevels,settingsPlatform->ControllerDescription());
             playerOptions.ConfigureRendering(renderPreferences,[&](pal4::vulkan::RenderPreferences requested){
 #ifdef __APPLE__
                 pal4::apple::SaveRendering(o.save_root,requested);
@@ -726,13 +724,14 @@ int Run(const LaunchOptions& o,PlayerHost& host){
 #endif
             bool stopStoryAfterGameOver{};
             const auto playMenuMusic=[&]{
+                try{menu_audio=std::make_unique<TitleAudio>(MakeAudioBindings(h));}
+                catch(const std::exception& e){h.trace<<"menu audio: "<<e.what()<<std::endl;menu_audio.reset();return;}
                 try{
                     MusicPlayback m;m.member="p01-1.mp3";m.loop=true;m.fade_in_seconds=3;
                     auto bytes=MusicLibrary{}.Read(o.data,m.member);
-                    menu_audio=std::make_unique<Audio>(MakeAudioBindings(h));
-                    menu_audio->PlayMusic(std::move(bytes),m);
+                    menu_audio->mixer.PlayMusic(std::move(bytes),m);
                 }
-                catch(const std::exception& e){h.trace<<"menu audio: "<<e.what()<<std::endl;menu_audio.reset();}
+                catch(const std::exception& e){h.trace<<"menu music: "<<e.what()<<std::endl;}
             };
             if(!o.continue_background)playMenuMusic();
             const auto leaveVulkanGameOver=[&]{
@@ -1782,6 +1781,10 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                             [&](std::int32_t magic){return rmlCombatFactory && rmlCombatFactory->SupportsSceneMagic(magic);},
                             [&](std::int32_t magic,unsigned caster,unsigned selected){
                                 return rmlCombatFactory && rmlCombatFactory->ApplySceneMagic(magic,caster,selected);
+                            },
+                            [&](std::uint32_t key,unsigned caster,std::optional<unsigned> target){
+                                return rmlCombatFactory?rmlCombatFactory->SceneStunt(key,caster,target):
+                                    pal4::portable::SceneStuntResult::unavailable;
                             }});
                     rmlSystemViews=views.get();
                     rmlSystemViews->SetWorldBackground([&](float elapsed) {
@@ -1789,7 +1792,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     });
                     rmlSystemViews->EnableStorageLoad();
                     rmlSystemViews->EnableStorageSave();
-                    rmlSystemViews->SetOptionsAudio(applyPlayerAudio);
+                    rmlSystemViews->SetOptionsAudio(ApplyActiveMixerLevels);
                     rmlSystem=std::make_unique<ChapterSystemStateOwner>(h,std::move(views),[&]{return presenter.LatestSceneRgba();});
                 }
                 if(started && !rmlHelpState && h.application_states && h.game_services && h.settings_store){
@@ -2488,7 +2491,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 rmlStore.Sync();
                 rmlQuest.Sync();
                 const auto statusVisible=[&]{return h.status_windows &&
-                    (h.status_windows->Visible(1) || h.status_windows->Visible(2));};
+                    (h.status_windows->Visible(1) || h.status_windows->Visible(2) || h.status_windows->Visible(3));};
                 bool statusModalInput=statusVisible();
 #if defined(__ANDROID__) || defined(__APPLE__)
                 bool manualCombatInput=false;
@@ -2714,6 +2717,12 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     std::optional<TouchControlPoint> assistedButton;
                     if(event.type==SDL_FINGERDOWN){
                         configureTouch();
+                        if(started && statusVisible() && HandleStatusConfirm(*h.status_windows,event)){
+                            statusModalInput=true;
+                            h.confirm_pending=false;
+                            h.confirm_suppressed=true;
+                            continue;
+                        }
                         const auto& layout=touchControls.Layout();
                         if(touchControls.Mode()==TouchControlMode::field && std::isfinite(event.tfinger.x) && std::isfinite(event.tfinger.y)){
                             const auto point=SdlCombatPointerCommandDispatchHook::MapPointerToResponsiveCanvas(
@@ -2746,9 +2755,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                         statusModalInput=true;
                         auto& status=*h.status_windows;
                         if(event.type==SDL_KEYDOWN || event.type==SDL_KEYUP){
-                            if(event.key.keysym.scancode==SDL_SCANCODE_RETURN && !event.key.repeat){
-                                if(event.type==SDL_KEYDOWN)status.KeyDown(28);
-                                else status.KeyUp(28);
+                            if(HandleStatusConfirm(status,event)){
                                 h.confirm_pending=false;
                                 h.confirm_suppressed=true;
                             }
@@ -4419,6 +4426,7 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                                 running=false;
                             }
                             else if(*action==MainMenuAction::settings){
+                                titleClick();
                                 const auto current=settingsPlatform->Current();
                                 playerSettings->Configure(settingsPlatform->Monitors(),playerOptions.Read());
                                 menu->SuspendUi();
@@ -4448,21 +4456,25 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                                 services.completion_flag=[&](unsigned offset,unsigned value){if(offset<0x1c || offset>0x24 || (offset-0x1c)%4)throw std::logic_error("quiz settings offset");h.settings.pal_test_results[(offset-0x1c)/4]=value;};
                                 services.save_settings=[&]{h.settings_store->Save(h.settings);};
                                 services.sound=[&](std::string_view name,bool){
-                                    const auto bytes=h.ReadSound("gamedata\\PALSound\\"+std::string(name));
-                                    if(bytes.empty())throw std::runtime_error("quiz sound missing");
-                                    if(quizSoundChannel>=0)Mix_HaltChannel(quizSoundChannel);
-                                    quizSound.reset();
-                                    auto* source=SDL_RWFromConstMem(bytes.data(),int(bytes.size()));if(!source)throw std::runtime_error(SDL_GetError());
-                                    quizSound.reset(Mix_LoadWAV_RW(source,1));if(!quizSound)throw std::runtime_error(Mix_GetError());
-                                    quizSoundChannel=Mix_PlayChannel(-1,quizSound.get(),0);if(quizSoundChannel<0)throw std::runtime_error(Mix_GetError());
+                                    if(!menu_audio)return;
+                                    try{menu_audio->PlayQuiz(h.ReadSound("gamedata\\PALSound\\"+std::string(name)));}
+                                    catch(const std::exception& e){h.trace<<"quiz sound unavailable: "<<e.what()<<std::endl;}
                                 };
-                                services.result=[&](std::string_view text,float,float,unsigned,unsigned){
+                                services.result=[&](std::string_view text,float x,float y,unsigned mode,unsigned){
 #ifdef _WIN32
                                     if(o.test_quiz_input)testQuizResultText=text;
 #endif
                                     if(!quizResult){quizResult=pal4::rmlui::CreatePromptView(vulkanPlatform->UiContext(),uiAssets,uiReader,PromptKind::common,[&]{return ++quizPromptOrder;});
                                         quizResult->BindInput([&](bool key,std::uint32_t value){if((key && (value==1 || value==28)) || (!key && value==std::uint32_t(PromptControl::ok)))quizResult->SetPresented(false);});}
-                                    quizResult->SetText(text);quizResult->SetPresented(true);return 1u;
+                                    // CommonDialog.rml contains all three controls. The original
+                                    // quiz requests only OK (4) for both pass and fail.
+                                    quizResult->SetText(text);
+                                    LayoutGamePrompt(*quizResult,{x,y});
+                                    quizResult->SetVisible(PromptControl::ok,(mode&4u)!=0);
+                                    quizResult->SetVisible(PromptControl::yes,(mode&1u)!=0);
+                                    quizResult->SetVisible(PromptControl::no,(mode&2u)!=0);
+                                    quizResult->SetPresented(true);
+                                    return 1u;
                                 };
                                 services.tutorial=[&](unsigned id){if(quizTutorial->ShowFromUi(id)){const auto v=quizTutorial->View();quizTutorialView->Prepare(v,PrepareTutorialPresentation(*quizTutorialAssets,v.source));}};
                                 auto next=std::make_unique<pal4::sdl_game::RmlTitleQuiz>(std::move(view),quizDatabase->quiz_questions,quizDatabase->game_strings,std::move(services));
@@ -4897,12 +4909,12 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                 }
                 else if(movieGallery){
                     if(media && media->PlayingMovie()){
-                        if(!titleMovieAudioPaused){if(menu_audio)menu_audio->PauseMusic(true);titleMovieAudioPaused=true;}
+                        if(!titleMovieAudioPaused){if(menu_audio)menu_audio->mixer.PauseMusic(true);titleMovieAudioPaused=true;}
                         media->Poll();
                         if(media->PlayingMovie()){presenter.BeginFrame();media->DrawMovie(presenter.RenderWidth(),presenter.RenderHeight());}
                     }
                     if(!media || !media->PlayingMovie()){
-                        if(titleMovieAudioPaused){if(menu_audio)menu_audio->PauseMusic(false);titleMovieAudioPaused=false;}
+                        if(titleMovieAudioPaused){if(menu_audio)menu_audio->mixer.PauseMusic(false);titleMovieAudioPaused=false;}
                         if(movieGallery->AwaitingPlayback())movieGallery->ResumeAfterPlayback();
                         if(!movieGallery->Visible()){movieGallery.reset();media.reset();menu->ResumeUi();}
                         logoPresentation->PrepareFrame();presenter.BeginFrame();menu->DrawBackground(dt);if(movieGallery)uiFrames.Draw([&]{movieGallery->Draw(dt);});
@@ -5122,6 +5134,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     live.quiz_visible=bool(quiz);
                     live.tutorial_visible=quizTutorial && quizTutorial->Visible();
                     live.result_visible=quizResult && quizResult->Presented();
+                    if(live.result_visible)
+                        live.result_ok_only=quizResult->Visible(PromptControl::ok) &&
+                            !quizResult->Visible(PromptControl::yes) && !quizResult->Visible(PromptControl::no);
                     live.result_text=testQuizResultText;live.settings=h.settings;
                     if(quiz){
                         const auto snapshot=quiz->Snapshot();
@@ -5587,7 +5602,9 @@ int Run(const LaunchOptions& o,PlayerHost& host){
                     throw;
                 }
             }
-            if(!host.LiveStatus() && !profile::recorder.enabled.load(std::memory_order_relaxed))
+            // A story stop captures its last frame between periodic status updates.
+            // Publish the matching state before saving or tearing down the scene.
+            if((!host.LiveStatus() || testStoryTargetSeen) && !profile::recorder.enabled.load(std::memory_order_relaxed))
                 Report(playerLog,h,started,fps,0,presenter.RenderWidth(),presenter.RenderHeight(),
                        sceneSamples,media && media->PlayingMovie(),{},{});
             if(combat_test && !combat_test->Done() && (!testObjectRouteCombat || combat_test->SawCombat())){
@@ -5724,8 +5741,6 @@ int Run(const LaunchOptions& o,PlayerHost& host){
             h.present_loading={};loading.reset();
             about.reset();
             quiz.reset();
-            if(quizSoundChannel>=0)Mix_HaltChannel(quizSoundChannel);
-            quizSound.reset();
             cast.reset();
             menu.reset();menu_audio.reset();
             logoPresentation.reset();

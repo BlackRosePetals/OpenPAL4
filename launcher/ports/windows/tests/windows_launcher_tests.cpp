@@ -241,11 +241,13 @@ void TestThemePreferences() {
 void TestUpdateSources(const fs::path &root) {
     using update::TrustedRedirect;
 #if defined(_M_ARM64) || defined(__aarch64__)
-    const auto manifests = pal4::launcher::updates::Manifests("windows-arm64");
+    const auto manifests = pal4::launcher::updates::Manifests("windows-arm64-release");
     const std::string json = R"({"platform":"windows-arm64","versionName":"1.0.0","tag":"windows-arm64-v1.0.0","file":"OpenPAL4-Windows-VK-1.0.0-arm64.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
+    const std::string coreOnly = R"({"platform":"windows-arm64","versionName":"0.0.0","coreVersion":"1.0.0","portVersion":"0.0.0","tag":"R1","file":"OpenPAL4-Windows-arm64-C1.0.0-P0.0.0.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
 #else
-    const auto manifests = pal4::launcher::updates::Manifests("windows");
+    const auto manifests = pal4::launcher::updates::Manifests("windows-release");
     const std::string json = R"({"platform":"windows","versionName":"1.0.0","tag":"windows-v1.0.0","file":"OpenPAL4-test.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
+    const std::string coreOnly = R"({"platform":"windows","versionName":"0.0.0","coreVersion":"1.0.0","portVersion":"0.0.0","tag":"R1","file":"OpenPAL4-Windows-x64-C1.0.0-P0.0.0.zip","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})";
 #endif
     const auto cnb = Wide(manifests[0]);
     const auto github = L"https://github.com/betesla/OpenPAL4/releases/download/windows-v1.0.0/OpenPAL4-test.zip";
@@ -271,6 +273,12 @@ void TestUpdateSources(const fs::path &root) {
     });
     if (!check.available || calls != std::vector<std::string>(manifests.begin(), manifests.end()))
         throw std::runtime_error("invalid primary manifest did not fall back");
+    Worker coreWorker;
+    auto coreCheck = update::Check(coreWorker, [&](const auto &, auto, const auto &, const auto &) {
+        return Bytes(coreOnly.begin(), coreOnly.end());
+    });
+    if (!coreCheck.available)
+        throw std::runtime_error("Windows missed core-only update");
     const auto mirrors = pal4::launcher::updates::Assets(check.manifest.tag, check.manifest.file);
     calls.clear();
     auto download = update::Download(check.manifest, worker, [&](const auto &url, auto, const auto &sink, const auto &) {
@@ -413,6 +421,40 @@ int wmain(int argc, wchar_t **argv) {
     if (!retry || retry->body != report->body ||
         !Acknowledge(*retry, "{\"reportId\":\"" + retry->id + "\"}") || FindCrash(root))
         throw std::runtime_error("report retry or acknowledgement failed");
+    {
+        const auto dir = root / "interrupted";
+        CrashCapture runtime(true, "1.2.3", dir);
+        // The location goes away after registration but before the first failure.
+        fs::remove(dir);
+        std::ofstream(dir).put('x');
+        runtime.RuntimeFailure("filesystem error: C:/private/save", true);
+        fs::remove(dir);
+        fs::create_directory(dir);
+        runtime.RuntimeFailure(); // host fallback after the player returns exit 4
+        const auto saved = FindCrash(dir);
+        if (!saved || saved->body.find("runtime (exit 4): filesystem error") == std::string::npos ||
+            saved->body.find("private") != std::string::npos)
+            throw std::runtime_error("lost sanitized first failure after temporary write failure");
+        fs::remove(saved->file);
+        runtime.RuntimeFailure();
+        if (!fs::is_empty(dir))
+            throw std::runtime_error("acknowledged report recreated");
+        fs::remove(dir);
+    }
+    {
+        const auto dir = root / "host-only";
+        {
+            CrashCapture host(true, "1.2.3", dir);
+            fs::remove(dir);
+            host.RuntimeFailure("missing generated UI resource: sprites.txt", false, 1);
+            fs::create_directory(dir);
+        }
+        const auto saved = FindCrash(dir);
+        if (!saved || saved->body.find("startup (exit 1): missing UI sprites.txt") == std::string::npos)
+            throw std::runtime_error("host-only failure lost at shutdown");
+        fs::remove(saved->file);
+        fs::remove(dir);
+    }
     {
         CrashCapture runtime(true, "1.2.3", root);
         runtime.RuntimeFailure("filesystem error: C:/private/save", true);

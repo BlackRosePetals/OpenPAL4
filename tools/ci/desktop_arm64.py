@@ -100,7 +100,35 @@ def package_info(channel, folder, raw=None):
     return index
 
 
+def select(paths):
+    """One desktop port bump must not rebuild the other desktop."""
+    targets = set()
+    for entry in paths:
+        path = entry.strip()
+        for port, directory, script in (("windows", "windows_vulkan", "windows-vk.ps1"),
+                                        ("linux", "linux", "linux.sh")):
+            if (path.startswith((f"game/ports/{directory}/", f"launcher/ports/{port}/"))
+                    or path in (f"launcher/versions/{port}.txt", "tools/ci/" + script)):
+                targets.add(port)
+                break
+        else:
+            if path.startswith(("game/", "launcher/", "assets/branding/", "tools/portable/")):
+                if path.startswith(("game/ports/", "launcher/ports/")) and not path.startswith(
+                        ("game/ports/common/", "game/ports/cmake/")):
+                    continue
+                if path.startswith("launcher/versions/") and path not in (
+                        "launcher/versions/core.txt", "launcher/versions/hd-ui.json"):
+                    continue
+                return "both"
+            if path in ("tools/ci/desktop_arm64.py", ".github/workflows/vk-desktop-arm64.yml"):
+                return "both"
+    return next(iter(targets)) + "-arm64" if len(targets) == 1 else "both"
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--select":
+        print(select(Path(sys.argv[2]).read_text("utf8").splitlines()))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("channel", choices=ota.DESKTOP_ARM64)
     parser.add_argument("folder", type=Path)

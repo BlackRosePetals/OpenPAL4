@@ -55,7 +55,12 @@ struct OpenAlSound3d::Impl {
     LPALCRENDERSAMPLESSOFT render_samples{};
     std::map<VoiceKey,Voice> voices;
     explicit Impl(Result r):result(std::move(r)){}
-    void Current(){Require(alcMakeContextCurrent(context)==ALC_TRUE,"OpenAL context unavailable");}
+    bool Current(){
+        // Never clear another owner's current context when playback is unavailable.
+        if(!device)return false;
+        Require(alcMakeContextCurrent(context)==ALC_TRUE,"OpenAL context unavailable");
+        return true;
+    }
     void Release(Voice& v) noexcept {if(v.source){alSourceStop(v.source);alDeleteSources(1,&v.source);}if(v.buffer)alDeleteBuffers(1,&v.buffer);}
     void Retire(std::map<VoiceKey,Voice>::iterator it){
         auto node=voices.extract(it);
@@ -79,7 +84,11 @@ void InitializeOpenAl(OpenAlDistanceModel model,LPALBUFFERCALLBACKSOFT& buffer_c
 }
 }
 OpenAlSound3d::OpenAlSound3d(OpenAlDistanceModel model,Result result):impl_(std::make_unique<Impl>(std::move(result))){
-    Require(bool(impl_->result),"OpenAL result callback missing");impl_->device=alcOpenDevice(nullptr);Require(impl_->device,"OpenAL device unavailable");
+    Require(bool(impl_->result),"OpenAL result callback missing");
+    impl_->device=alcOpenDevice(nullptr);
+    // A field or combat owner can outlive a failed output open. Keep the
+    // independent SDL mixer intact; the next owner will try opening again.
+    if(!impl_->device)return;
     impl_->context=alcCreateContext(impl_->device,nullptr);Require(impl_->context,"OpenAL context unavailable");impl_->Current();
     InitializeOpenAl(model,impl_->buffer_callback);
 }
@@ -108,23 +117,32 @@ void OpenAlSound3d::RenderLoopback(std::int16_t* output,int frames) noexcept{imp
 OpenAlSound3d::~OpenAlSound3d()=default;
 void OpenAlSound3d::SetListener(const std::array<float,3>& p,const std::array<float,3>& f,const std::array<float,3>& u,float gain){
     Require(std::isfinite(gain) && gain>=0.f,"invalid OpenAL listener gain");
-    Require(Finite(p)&&Finite(f)&&Finite(u),"invalid OpenAL listener");impl_->Current();const ALfloat orientation[]{f[0],f[1],f[2],u[0],u[1],u[2]};
+    Require(Finite(p)&&Finite(f)&&Finite(u),"invalid OpenAL listener");
+    if(!impl_->Current())return;
+    const ALfloat orientation[]{f[0],f[1],f[2],u[0],u[1],u[2]};
     alListener3f(AL_POSITION,p[0],p[1],p[2]);CheckAl("alListener3f(position)",impl_->voices.size());
     alListenerfv(AL_ORIENTATION,orientation);CheckAl("alListenerfv(orientation)",impl_->voices.size());
     alListenerf(AL_GAIN,gain);CheckAl("alListenerf(gain)",impl_->voices.size());
 }
 void OpenAlSound3d::SetListenerPosition(const std::array<float,3>& position){
-    Require(Finite(position),"invalid OpenAL listener position");impl_->Current();
+    Require(Finite(position),"invalid OpenAL listener position");
+    if(!impl_->Current())return;
     alListener3f(AL_POSITION,position[0],position[1],position[2]);CheckAl("alListener3f(position)",impl_->voices.size());
 }
 void OpenAlSound3d::Execute(const Sound3dCommand& c){
-    auto& p=*impl_;p.Current();const auto key=std::make_pair(c.generation,c.handle);auto found=p.voices.find(key);
+    auto& p=*impl_;const bool available=p.Current();const auto key=std::make_pair(c.generation,c.handle);auto found=p.voices.find(key);
     const auto check=[&](const char* operation){
         CheckAl(operation,p.voices.size(),key,found==p.voices.end()?c.member:found->second.member);
     };
     if(c.kind==Sound3dCommandKind::play){
         Require(c.generation && c.handle && found==p.voices.end() && Finite(c.position) && std::isfinite(c.min_distance) && std::isfinite(c.max_distance) && c.min_distance>=0 && c.max_distance>=0,"invalid OpenAL voice");
-        const auto pcm=Decode(c.bytes);Impl::Voice v;v.member=c.member;
+        const auto pcm=Decode(c.bytes);
+        if(!available){
+            // Even looping sounds must release the gameplay handle this pump.
+            p.result(c.generation,c.handle,"failed");
+            return;
+        }
+        Impl::Voice v;v.member=c.member;
         // The combat pump may enqueue a whole burst before its next Poll.
         // Retry only if completed voices freed slots. Never steal a paused
         // or playing source; like a null Miles handle this fails one play.
@@ -164,7 +182,7 @@ void OpenAlSound3d::Execute(const Sound3dCommand& c){
         case Sound3dCommandKind::stop:p.Retire(found);break;case Sound3dCommandKind::play:break;}
 }
 void OpenAlSound3d::Poll(){
-    auto& p=*impl_;p.Current();
+    auto& p=*impl_;if(!p.Current())return;
     for(auto it=p.voices.begin();it!=p.voices.end();){
         auto& v=it->second;ALint state{};
         alGetSourcei(v.source,AL_SOURCE_STATE,&state);

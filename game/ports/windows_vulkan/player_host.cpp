@@ -104,6 +104,11 @@ int RunPlayerHost(int argc, char** argv, RunPlayer run) {
             // Only interactive sessions feed the launcher's pending-report queue.
             host.capture.emplace(true,PAL4_LAUNCHER_VERSION);
         }
+        // The launcher uses Win32 coordinates. Request physical pixels only
+        // for the subsequent SDL video session, before it enumerates displays.
+        // Otherwise 2560x1600 at 150% is saved as 1707x1067 in desktop mode.
+        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS,"permonitorv2");
+        SDL_SetHint(SDL_HINT_WINDOWS_DPI_SCALING,"0");
         result=run(argc,argv,host);
         if(result!=4 || !host.capture)return result;
         host.capture->RuntimeFailure(nullptr,host.presented);

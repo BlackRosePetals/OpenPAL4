@@ -33,20 +33,39 @@ on:
         options: [both, linux-arm64, windows-arm64]
         default: both
         description: ARM64 release target
-      publish:
-        type: boolean
-        description: Publish the selected version(s) to CNB and GitHub and promote OTA
-        default: false
-
 permissions:
   contents: read
 
 jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      channels: ${{ steps.plan.outputs.channels }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/paths"
+            TARGET=$(python -B tools/ci/desktop_arm64.py --select "$RUNNER_TEMP/paths")
+          fi
+          case "$TARGET" in
+            windows-arm64|linux-arm64) echo "channels=[\"$TARGET\"]" >> "$GITHUB_OUTPUT" ;;
+            both) echo 'channels=["linux-arm64","windows-arm64"]' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
   build:
+    needs: select
     strategy:
       fail-fast: false
       matrix:
-        channel: ${{ fromJSON((inputs.target && inputs.target != 'both' && format('["{0}"]', inputs.target)) || '["linux-arm64","windows-arm64"]') }}
+        channel: ${{ fromJSON(needs.select.outputs.channels) }}
     runs-on: ${{ matrix.channel == 'linux-arm64' && 'ubuntu-24.04-arm' || 'windows-2022' }}
     timeout-minutes: 180
     env:
@@ -82,65 +101,3 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-
-  release:
-    needs: build
-    if: github.repository == 'betesla/OpenPAL4' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    concurrency:
-      group: desktop-arm64-production
-      cancel-in-progress: false
-    environment: cnb-production
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Only version changes or explicit main releases
-        id: plan
-        env:
-          BEFORE: ${{ github.event.before }}
-          TARGET: ${{ inputs.target }}
-        run: |
-          channels=()
-          for port in linux windows; do
-            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              git cat-file -e "$BEFORE^{commit}"
-              if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- "launcher/versions/$port.txt"; then continue; fi
-            elif [[ "$TARGET" != both && "$TARGET" != "$port-arm64" ]]; then
-              continue
-            fi
-            channels+=("$port-arm64")
-          done
-          echo "channels=${channels[*]}" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: steps.plan.outputs.channels != ''
-        with:
-          pattern: OpenPAL4-VK-*-arm64-${{ github.sha }}
-          path: dist
-      - name: Recheck packages before publishing
-        if: steps.plan.outputs.channels != ''
-        env:
-          CHANNELS: ${{ steps.plan.outputs.channels }}
-        run: |
-          for channel in $CHANNELS; do
-            python -B tools/ci/desktop_arm64.py "$channel" "dist/OpenPAL4-VK-$channel-$GITHUB_SHA"
-          done
-      - name: Verify both mirrors and promote architecture-specific updates
-        if: steps.plan.outputs.channels != ''
-        env:
-          CHANNELS: ${{ steps.plan.outputs.channels }}
-          GH_TOKEN: ${{ github.token }}
-          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-        run: |
-          if [[ -z "$CNB_TOKEN" ]]; then
-            echo "::error::No CNB_TOKEN configured. Publish the verified artifacts from the trusted release machine."
-            exit 1
-          fi
-          for channel in $CHANNELS; do
-            python -B tools/ci/promote_update.py "$channel" "dist/OpenPAL4-VK-$channel-$GITHUB_SHA/$channel.json" --publish "$GITHUB_SHA"
-          done

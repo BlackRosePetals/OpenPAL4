@@ -122,6 +122,11 @@ void CombatActorStartMotion::Bind(std::uint32_t a,std::uint32_t slot,CombatStage
         throw std::logic_error("Combat motion actor cannot bind");}
 void CombatActorStartMotion::Retire(std::uint32_t a){if(impl_->states.erase(a)!=1)throw std::out_of_range("Combat motion actor");}
 void CombatActorStartMotion::Update(std::uint32_t a,std::uint32_t flags,std::source_location caller){
+    // A queued prepare task can outlive a player's stage binding. With no
+    // child (+808) and no pending transition (+1308, owned by the binding),
+    // the original Player::Update does nothing. Do not recreate the binding.
+    if(!impl_->states.contains(a) && impl_->registry.Contains(a) &&
+       impl_->Player(a) && !impl_->registry.Player(a).HasModelChild())return;
     const auto image=impl_->Image(a,caller);
     try{
         if(impl_->Player(a))pal4::ActorManagerPlayerSceneTransition::Update(image,flags,impl_->player);

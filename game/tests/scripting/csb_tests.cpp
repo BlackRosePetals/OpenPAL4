@@ -164,28 +164,35 @@ void CheckQ06Distance(float scale,std::optional<float> expected) {
 }
 void CheckQ06Walk(std::shared_ptr<const CsbModule> module) {
     struct Host final:IScriptServices {
-        // A 3,-4 displacement from Q06's center must become 33,-44 after walking.
-        static constexpr float X(){return std::bit_cast<float>(0x466b9c06u);}
-        static constexpr float Z(){return std::bit_cast<float>(0xc5c18661u);}
+        // A 3,-4 displacement from each origin must become 33,-44 after walking.
+        float x{},z{};
         std::vector<int> calls;
         ScriptResponse Invoke(const ScriptCall& call) override {
             calls.push_back(call.system_id);
-            if(call.system_id==191)return {X()+3.f,false};
-            if(call.system_id==193)return {Z()-4.f,false};
+            if(call.system_id==191)return {x+3.f,false};
+            if(call.system_id==193)return {z-4.f,false};
             if(call.system_id==259) {
-                Check(call.arguments==std::vector<ScriptValue>{X()+33.f,283.f,Z()-44.f,true},
+                Check(call.arguments==std::vector<ScriptValue>{x+33.f,283.f,z-44.f,true},
                     "unexpected Q06 walk target");
                 return {{},true};
             }
             return {};
         }
-    } host;
-    ScriptGlobals globals{};globals[0]=71400;
-    CsbExecution execution(module,"func7002",globals,host,DecodeGbk);
-    Check(execution.Execute()==ScriptState::suspended && execution.PauseReason()==ScriptPause::service &&
-          host.calls==std::vector<int>{74,55,191,193,56,259},"Q06 did not reach walk service");
-    Check(execution.Execute()==ScriptState::finished && host.calls==std::vector<int>{74,55,191,193,56,259,75},
-          "Q06 did not unlock player after walk");
+    };
+    const auto walk=[&](const char* function,int story,unsigned x,unsigned z) {
+        Host host;
+        host.x=std::bit_cast<float>(x);host.z=std::bit_cast<float>(z);
+        ScriptGlobals globals{};globals[0]=story;
+        CsbExecution execution(module,function,globals,host,DecodeGbk);
+        Check(execution.Execute()==ScriptState::suspended && execution.PauseReason()==ScriptPause::service &&
+              host.calls==std::vector<int>{74,55,191,193,56,259},"Q06 did not reach walk service");
+        Check(execution.Execute()==ScriptState::finished && host.calls==std::vector<int>{74,55,191,193,56,259,75},
+              "Q06 did not unlock player after walk");
+    };
+    walk("func7002",71400,0x466b9c06u,0xc5c18661u);
+    // Both Q06Q and Q06QY can reach instruction 15 (opcode 105).
+    for(int story:{70400,71400,80600})walk("func7003",story,0x466f30a5u,0xc5a1a5eeu);
+    walk("func7004",71400,0x467612edu,0xc5aac517u);
 }
 void CheckM11IntToFloat(std::int32_t input,std::uint32_t expected_bits) {
     auto module=std::make_shared<CsbModule>();
@@ -326,7 +333,7 @@ int main(int argc,char** argv){
         if(argc==3 && std::string_view(argv[2])=="--q06-walk") {
             std::ifstream input(argv[1],std::ios::binary);PackageReader package(input);
             CheckQ06Walk(std::make_shared<const CsbModule>(ReadCsb(package.Read("Q06.csb"))));
-            std::cout<<"original Q06 func7002 walk passed at story 71400\n";return 0;
+            std::cout<<"original Q06 func7002/7003/7004 walks passed (70400/71400/80600)\n";return 0;
         }
         if(argc==3 && std::string_view(argv[2])=="--q04-init") {
             std::ifstream input(argv[1],std::ios::binary);PackageReader package(input);

@@ -40,7 +40,7 @@
 namespace pal4::sdl_game {
 namespace {
 using namespace portable;
-enum class PointerTarget { none, toolbar, frame, info, help, role, mission, property, equipment, magic, magic_target, forge, settings, warning, tutorial, item_save };
+enum class PointerTarget { none, toolbar, frame, info, help, role, mission, property, equipment, magic, magic_popup, magic_target, forge, settings, warning, tutorial, item_save };
 
 struct Tab { const char* control; unsigned permission; };
 constexpr std::array<Tab,7> tabs{{
@@ -228,8 +228,10 @@ public:
                 auto page=NewPage("magicWindow");
                 auto targets=std::make_unique<RmlPropertyTargets>(host_,
                     rmlui::CreateRoleSelectorView(context_,root_,reader_,[]{}));
-                magic_=std::make_unique<RmlMagicPage>(host_,page,reader_,recovery_,*targets,
+                auto popup=rmlui::CreatePopupMenuView(context_,root_,reader_,[]{});
+                magic_=std::make_unique<RmlMagicPage>(host_,page,reader_,recovery_,*targets,*popup,
                     [this](std::string_view text){ShowWarning(text);});
+                magic_popup_=std::move(popup);
                 magic_view_=std::move(page);
                 magic_targets_=std::move(targets);
             } catch(const DatabaseRecordError& error) {
@@ -401,6 +403,7 @@ public:
         property_view_.reset();
         equipment_.reset();
         magic_.reset();
+        magic_popup_.reset();
         magic_targets_.reset();
         forge_.reset();
         magic_view_.reset();
@@ -430,6 +433,7 @@ public:
         }
         if(warning_ && warning_->Presented()){warning_->Key(key);return true;}
         if(magic_targets_ && magic_targets_->Presented()){magic_targets_->Key(key);return true;}
+        if(magic_popup_ && magic_popup_->Presented()){magic_popup_->Key(key);return true;}
         if(gamepad_dispatch_ && selected_==0 && (key==203 || key==205 || key==28)) {
             if(key==28) {if(ToolbarButtonEnabled(pad_tab_)){pending_selection_=pad_tab_;pending_gamepad_=true;}}
             else {
@@ -472,7 +476,7 @@ public:
             return action==SystemGamepadAction::key ? Key(code) : true;
         if((help_ && help_->Visible()) || dialogue_.TutorialVisible() || (warning_ && warning_->Presented()))
             return action==SystemGamepadAction::key ? Key(code) : true;
-        if(magic_targets_ && magic_targets_->Presented())
+        if((magic_targets_ && magic_targets_->Presented()) || (magic_popup_ && magic_popup_->Presented()))
             return action==SystemGamepadAction::key ? Key(code) : true;
         if(selected_==forge_selector && forge_->ModalActive())
             return action==SystemGamepadAction::key ? Key(code) : true;
@@ -519,6 +523,7 @@ public:
         else if(target==PointerTarget::warning)warning_->PointerMove(x,y);
         else if(target==PointerTarget::property)property_->PointerMove(x,y);
         else if(target==PointerTarget::magic_target)magic_targets_->PointerMove(x,y);
+        else if(target==PointerTarget::magic_popup)magic_popup_->PointerMove(x,y);
         else if(target==PointerTarget::equipment)equipment_->PointerMove(x,y);
         else if(target==PointerTarget::forge)forge_->PointerMove(x,y);
         else if(target==PointerTarget::settings)settings_->PointerMove(x,y);
@@ -533,6 +538,7 @@ public:
         else if(capture_==PointerTarget::warning)warning_->PointerDown();
         else if(capture_==PointerTarget::property)property_->PointerDown();
         else if(capture_==PointerTarget::magic_target)magic_targets_->PointerDown();
+        else if(capture_==PointerTarget::magic_popup)magic_popup_->PointerDown();
         else if(capture_==PointerTarget::equipment)equipment_->PointerDown();
         else if(capture_==PointerTarget::forge)forge_->PointerDown();
         else if(capture_==PointerTarget::settings)settings_->PointerDown();
@@ -546,6 +552,7 @@ public:
         else if(target==PointerTarget::warning)warning_->PointerUp();
         else if(target==PointerTarget::property)property_->PointerUp();
         else if(target==PointerTarget::magic_target)magic_targets_->PointerUp();
+        else if(target==PointerTarget::magic_popup)magic_popup_->PointerUp();
         else if(target==PointerTarget::equipment)equipment_->PointerUp();
         else if(target==PointerTarget::forge)forge_->PointerUp();
         else if(target==PointerTarget::settings)settings_->PointerUp();
@@ -561,6 +568,7 @@ public:
         else if(target==PointerTarget::role && role_)role_->PointerCancel();
         else if(target==PointerTarget::property && property_)property_->PointerCancel();
         else if(target==PointerTarget::magic_target && magic_targets_)magic_targets_->PointerCancel();
+        else if(target==PointerTarget::magic_popup && magic_popup_)magic_popup_->PointerCancel();
         else if(target==PointerTarget::equipment && equipment_)equipment_->PointerCancel();
         else if(target==PointerTarget::forge && forge_)forge_->PointerCancel();
         else if(target==PointerTarget::settings && settings_)settings_->PointerCancel();
@@ -885,6 +893,7 @@ private:
         if(dialogue_.TutorialVisible())return PointerTarget::tutorial;
         if(warning_ && warning_->Presented())return PointerTarget::warning;
         if(magic_targets_ && magic_targets_->Presented())return PointerTarget::magic_target;
+        if(magic_popup_ && magic_popup_->Presented())return PointerTarget::magic_popup;
         if(selected_==forge_selector && forge_->ModalActive())return PointerTarget::forge;
         if(selected_==equipment_selector && equipment_->PopupVisible())return PointerTarget::equipment;
         if(frame_->Presented() && frame_->HitControl(x,y)=="btnClose")return PointerTarget::frame;
@@ -935,6 +944,7 @@ private:
     std::unique_ptr<RmlEquipmentPage> equipment_;
     std::shared_ptr<ControlPageView> magic_view_;
     std::unique_ptr<RmlPropertyTargets> magic_targets_;
+    std::shared_ptr<PopupMenuView> magic_popup_;
     std::unique_ptr<RmlMagicPage> magic_;
     std::unique_ptr<RmlForgePresentation> forge_;
     std::shared_ptr<SystemMenuView> settings_;

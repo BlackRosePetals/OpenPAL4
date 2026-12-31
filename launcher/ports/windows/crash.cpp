@@ -16,10 +16,11 @@ struct Record {
     std::uint64_t millis{};
     char version[48]{}, description[256]{};
 };
+enum CapturePhase : LONG { Empty, Writing, Retry, Saved };
 struct CaptureState {
     LPTOP_LEVEL_EXCEPTION_FILTER previous{};
-    LONG reported{};
-    wchar_t file[MAX_PATH]{};
+    LONG phase{};
+    wchar_t file[MAX_PATH]{}, temporary[MAX_PATH]{};
     Record record;
 } state;
 
@@ -64,10 +65,7 @@ const char *FailureKind(std::string_view error) noexcept {
         error == "truncated package header") return "game archive";
     return "other";
 }
-void Capture(EXCEPTION_RECORD *exception, const char *error = nullptr, bool presented = false,
-             int code = 4) noexcept {
-    if (InterlockedExchange(&state.reported, 1))
-        return;
+void DescribeFailure(EXCEPTION_RECORD *exception, const char *error, bool presented, int code) noexcept {
     auto &record = state.record;
     FILETIME time{};
     GetSystemTimeAsFileTime(&time);
@@ -100,13 +98,28 @@ void Capture(EXCEPTION_RECORD *exception, const char *error = nullptr, bool pres
         std::snprintf(record.description, sizeof(record.description), "SDL player %s (exit %d): %s",
                       presented ? "runtime" : "startup", code, FailureKind(error ? error : ""));
     }
-    HANDLE file =
-        CreateFileW(state.file, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file != INVALID_HANDLE_VALUE) {
-        DWORD written{};
-        WriteFile(file, &record, sizeof(record), &written, nullptr);
-        CloseHandle(file);
-    }
+}
+bool SaveRecord() noexcept {
+    HANDLE file = CreateFileW(state.temporary, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written{};
+    const bool complete = WriteFile(file, &state.record, sizeof(Record), &written, nullptr) && written == sizeof(Record);
+    if (CloseHandle(file) && complete && MoveFileW(state.temporary, state.file))
+        return true;
+    DeleteFileW(state.temporary);
+    return false;
+}
+void Capture(EXCEPTION_RECORD *exception, const char *error = nullptr, bool presented = false,
+             int code = 4) noexcept {
+    // Never wait in the exception filter. On an I/O failure the exit-code
+    // fallback may retry, but must not replace the original sanitized reason.
+    const LONG phase = InterlockedCompareExchange(&state.phase, Writing, Empty);
+    if (phase == Empty)
+        DescribeFailure(exception, error, presented, code);
+    else if (phase != Retry || InterlockedCompareExchange(&state.phase, Writing, Retry) != Retry)
+        return;
+    InterlockedExchange(&state.phase, SaveRecord() ? Saved : Retry);
 }
 LONG WINAPI Filter(EXCEPTION_POINTERS *exception) {
     Capture(exception->ExceptionRecord);
@@ -145,10 +158,12 @@ CrashCapture::CrashCapture(bool enabled, const char *version, const fs::path &di
             id += L"0123456789abcdef"[byte & 15];
         }
         const auto path = root / (id + L".pending");
-        if (path.native().size() >= MAX_PATH)
+        const auto temporary = root / (id + L".tmp");
+        if (path.native().size() >= MAX_PATH || temporary.native().size() >= MAX_PATH)
             return;
         state = {};
         wcscpy_s(state.file, path.c_str());
+        wcscpy_s(state.temporary, temporary.c_str());
         std::snprintf(state.record.version, sizeof(state.record.version), "%s", version);
         state.previous = SetUnhandledExceptionFilter(Filter);
         active_ = true;
@@ -157,8 +172,12 @@ CrashCapture::CrashCapture(bool enabled, const char *version, const fs::path &di
     }
 }
 CrashCapture::~CrashCapture() {
-    if (active_)
+    if (active_) {
         SetUnhandledExceptionFilter(state.previous);
+        // An exception caught in the host itself has no exit-code fallback.
+        if (InterlockedCompareExchange(&state.phase, Writing, Retry) == Retry)
+            InterlockedExchange(&state.phase, SaveRecord() ? Saved : Retry);
+    }
 }
 void CrashCapture::RuntimeFailure(const char *error, bool presented, int code) const noexcept {
     if (active_)

@@ -35,7 +35,7 @@ function(pal4_windows_launcher_tests)
     target_include_directories(pal4_windows_launcher_contract PRIVATE "${port}/../../.." "${port}/../../../game")
     pal4_embed_windows_installer(pal4_windows_launcher_contract)
     pal4_windows_launcher_lan(pal4_windows_launcher_contract)
-    target_compile_definitions(pal4_windows_launcher_contract PRIVATE PAL4_CORE_VERSION="test"
+    target_compile_definitions(pal4_windows_launcher_contract PRIVATE PAL4_CORE_VERSION="0.0.0"
         PAL4_BUILD_DAY="test" PAL4_BUILD_REV="test" PAL4_LAUNCHER_VERSION="0.0.0")
     target_link_libraries(pal4_windows_launcher_contract PRIVATE winhttp bcrypt shell32 advapi32 gdiplus
         comctl32 uuid ole32 comdlg32)

@@ -1173,6 +1173,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_executable(pal4_portable_gbk_tests ../tests/core/gbk_tests.cpp)
     target_link_libraries(pal4_portable_gbk_tests PRIVATE pal4_portable_csb)
     add_test(NAME pal4_portable_gbk_contract COMMAND pal4_portable_gbk_tests)
+    add_executable(pal4_game_path_tests ../tests/core/game_path_tests.cpp)
+    target_link_libraries(pal4_game_path_tests PRIVATE pal4_portable_csb)
+    add_test(NAME pal4_game_path_contract COMMAND pal4_game_path_tests)
+    add_executable(pal4_rw_material_tests ../tests/scene/rw_material_tests.cpp)
+    target_include_directories(pal4_rw_material_tests PRIVATE ..)
+    target_compile_features(pal4_rw_material_tests PRIVATE cxx_std_20)
+    add_test(NAME pal4_rw_material_contract COMMAND pal4_rw_material_tests)
     add_executable(pal4_portable_sound_3d_tests ../tests/media/sound_3d_tests.cpp)
     target_link_libraries(pal4_portable_sound_3d_tests PRIVATE pal4_portable_sound)
     add_test(NAME pal4_portable_sound_3d_contract COMMAND pal4_portable_sound_3d_tests)
@@ -2329,6 +2336,7 @@ target_compile_features(pal4_combat_actor_start_factory PUBLIC cxx_std_20)
 target_include_directories(pal4_combat_actor_start_factory PUBLIC .. ..)
 set_target_properties(pal4_combat_actor_start_factory PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(pal4_combat_actor_start_factory PUBLIC pal4_combat_start_owner)
+target_link_libraries(pal4_combat_reaction_owner_contract PRIVATE pal4_combat_actor_start_factory)
 add_library(pal4_combat_actor_effect_owner STATIC combat/combat_actor_effect_owner.cpp
     characters/actor_manager_effect_attachment.cpp)
 target_compile_features(pal4_combat_actor_effect_owner PUBLIC cxx_std_20)
@@ -2526,12 +2534,15 @@ set_target_properties(pal4_effect_system_registry PROPERTIES POSITION_INDEPENDEN
 add_executable(pal4_effect_system_registry_contract EXCLUDE_FROM_ALL ../tests/graphics/effect_system_registry_tests.cpp)
 target_link_libraries(pal4_effect_system_registry_contract PRIVATE pal4_effect_system_registry pal4_gameplay_crt_random)
 add_library(pal4_scene_player_skill_execution STATIC scene/scene_player_skill_execution.cpp
+    scene/scene_stunt_recovery.cpp
+    combat/magic_window_requirements.cpp
+    combat/magic_window_cost_processor.cpp
     scene/scene_player_equipment_refresh.cpp
     scene/scene_player_skill_collection.cpp
     characters/player_manager_slot_script_data.cpp
     scripting/script_skill_collection_cleanup.cpp)
 target_link_libraries(pal4_scene_player_skill_execution PUBLIC pal4_combat_skill_execution
-    pal4_portable_placement pal4_portable_world)
+    pal4_portable_placement pal4_portable_world PRIVATE pal4_portable_script)
 set_target_properties(pal4_scene_player_skill_execution PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(pal4_scene_player_skill_outcome_tests EXCLUDE_FROM_ALL ../tests/scene/scene_player_skill_outcome_tests.cpp)
 target_link_libraries(pal4_scene_player_skill_outcome_tests PRIVATE

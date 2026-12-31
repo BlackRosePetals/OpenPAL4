@@ -83,7 +83,7 @@ final class AndroidUpdateClient {
 
     static UpdateInfo check(BooleanSupplier cancelled) throws IOException {
         if (!BuildConfig.ONLINE_UPDATES) throw new IOException("未配置在线更新。");
-        UpdateInfo update = firstVerified(UpdateSources.manifests("android"), cancelled,
+        UpdateInfo update = firstVerified(UpdateSources.manifests("android-release"), cancelled,
             source -> parseIndex(text(open(source, false, cancelled), MAX_INDEX_BYTES)));
         active(cancelled);
         String notes = AndroidUpdateNotes.forUpgrade(BuildConfig.VERSION_CODE, update.versionCode,

@@ -156,6 +156,11 @@ int main(int argc,char** argv) {
               "3040 condition or visual tail changed");
         poison_branch.fields["ID"]=18005u;
         poison_branch.fields["ATTACHED_SKILL"]=0u;
+        // Report-shaped fixture: 17184 is not present in the original database.
+        // Clone 7242 solely to reproduce its reported ID and callback together.
+        auto reported_branch=poison_branch;
+        reported_branch.fields["ID"]=17184u;
+        Check(combat.skills.emplace(17184,std::move(reported_branch)).second,"reported fixture ID collision");
         Check(combat.skills.emplace(18005,std::move(poison_branch)).second,"3040 fixture ID collision");
         CombatActorRegistry registry;
         StatEvents monster_events,player_events;
@@ -418,6 +423,37 @@ int main(int argc,char** argv) {
                 }
                 actors.Unregister(recipient);
                 actors.Unregister(source);
+            }
+            random=saved;
+            for (const auto fixture : {17184u,18005u}) for (const bool poisoned : {false,true}) {
+                // Both records derive from original 7242, with its visual tail
+                // removed. 17184 is synthetic and matches the report's ID only.
+                const auto& branch=combat.skills.at(static_cast<std::int32_t>(fixture));
+                Check(std::get<std::uint32_t>(*branch.Find("FUNCTION"))==9134u,
+                      "7242-derived fixture no longer uses the conditional callback");
+                CombatMonsterModel victim(combat,2501,0u);
+                StatEvents events;(void)victim.BindStats(events);
+                CombatActorRegistry actors;const auto actor=actors.Register(victim);
+                if(poisoned) victim.Skills().Adopt({17006,actor,true,0u});
+                {
+                    ObjectMemory memory;
+                    CombatActorEffectOwner effects(actors,playback,router,memory);
+                    (void)effects.Setup(actor,memory.Allocate(4096));
+                    CombatSkillExecution execution(skill_system,actors,router,random);
+                    execution.BindActorEffects(effects);
+                    try {
+                        execution.ApplySelfStatus(actor,fixture);
+                        Check(HasSkill(victim.Skills(),17006,actor)==poisoned,
+                              "7242 preview altered the live poison list");
+                        execution.CleanupActorSkills(actor);
+                        execution.UnbindActorEffects(effects);
+                    } catch(...) {
+                        execution.CleanupActorSkills(actor);
+                        execution.UnbindActorEffects(effects);
+                        throw;
+                    }
+                }
+                actors.Unregister(actor);
             }
             random=saved;
             for (const int poison : {17006,17007,17008,17009,17010,0}) {
@@ -782,6 +818,16 @@ int main(int argc,char** argv) {
                 random=saved_random;
                 // 7685..7687 combine elemental and status immunities. Their
                 // original 9100 records use assignment, not additive bonuses.
+                // Reported EASB regressions: M19 bondage (63), M15 sleep
+                // (66), M18 disorder (68). Assert the original records still
+                // reach the live setters exercised below, for both actor kinds.
+                for(const auto [skill,event]:std::array<std::pair<unsigned,float>,3>{{
+                        {7673u,63.f},{7676u,66.f},{7678u,68.f}}}) {
+                    const auto& original=combat.skills.at(static_cast<int>(skill));
+                    Check(std::get<std::uint32_t>(*original.Find("FUNCTION"))==9100u &&
+                          std::get<float>(*original.Find("SKILL_PARAM_4"))==event,
+                          "reported EASB original skill/event mapping changed");
+                }
                 const auto verify_immunities=[&](auto& model,unsigned actor,const char* event_a,const char* event_b){
                     for(unsigned skill=7668u;skill<=7678u;++skill){
                         const bool elemental=skill<7673u;

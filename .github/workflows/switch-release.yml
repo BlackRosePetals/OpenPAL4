@@ -1,10 +1,6 @@
-name: Switch release
+name: Switch legacy OTA repair
 
 on:
-  workflow_run:
-    workflows: [Switch VK]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       run_id:

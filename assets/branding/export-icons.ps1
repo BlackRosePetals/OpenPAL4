@@ -15,26 +15,61 @@ function Read-IconArt([string]$file, [int]$minimum) {
 }
 $original = Read-IconArt 'openpal4-source.png' 1024
 $compact = Read-IconArt 'openpal4-small.png' 64
-$square = Read-IconArt 'openpal4-square.png' 256
 $backdrop = [BrushConverter]::new().ConvertFromString('#D9F4FF')
 
-function Get-IconFrame([int]$size, [int]$inset = 0, [switch]$Opaque, [BitmapSource]$art = $original) {
-    $ratio = ($size - 2 * $inset) / $art.PixelWidth
+function Get-IconFrame([int]$size, [switch]$Opaque, [BitmapSource]$art = $original) {
+    $ratio = $size / $art.PixelWidth
     $scaled = [TransformedBitmap]::new($art, [ScaleTransform]::new($ratio, $ratio))
     $format = [PixelFormats]::Bgra32
-    if ($inset -or $Opaque) {
+    if ($Opaque) {
         $visual = [DrawingVisual]::new()
         $ctx = $visual.RenderOpen()
-        if ($Opaque) {
-            $ctx.DrawRectangle($backdrop, $null, [Windows.Rect]::new(0, 0, $size, $size))
-            $format = [PixelFormats]::Rgb24
-        }
-        $ctx.DrawImage($scaled, [Windows.Rect]::new($inset, $inset, $scaled.PixelWidth, $scaled.PixelHeight))
+        $ctx.DrawRectangle($backdrop, $null, [Windows.Rect]::new(0, 0, $size, $size))
+        $format = [PixelFormats]::Rgb24
+        $ctx.DrawImage($scaled, [Windows.Rect]::new(0, 0, $size, $size))
         $ctx.Close()
         $scaled = [RenderTargetBitmap]::new($size, $size, 96, 96, [PixelFormats]::Pbgra32)
         $scaled.Render($visual)
     }
     return [BitmapFrame]::Create([FormatConvertedBitmap]::new($scaled, $format, $null, 0))
+}
+
+# Use the original lettering, badge and medallion, not re-drawn text from the
+# sky extension. Source coordinates below are specific to these two masters.
+function Get-SkyArtwork {
+    $square = Read-IconArt 'openpal4-square.png' 768
+    $sky = Read-IconArt 'openpal4-sky.png' 1254
+    if ($square.PixelWidth -ne 768 -or $sky.PixelWidth -ne 1254) {
+        throw 'Update the sky and medallion registration for the new master sizes.'
+    }
+    $visual = [DrawingVisual]::new()
+    $ctx = $visual.RenderOpen()
+    # Align the badge and OPEN dashes inside Android's 66 dp safe circle.
+    # Mirror only the extra sky outside the normal launcher mask.
+    $bounds = [Windows.Rect]::new(0, 0, 1408, 1408)
+    $skyBrush = [ImageBrush]::new($sky)
+    $skyBrush.ViewportUnits = [BrushMappingMode]::Absolute
+    $skyBrush.Viewport = [Windows.Rect]::new(77, 118, 1254, 1254)
+    $skyBrush.TileMode = [TileMode]::FlipXY
+    $ctx.DrawRectangle($skyBrush, $null, $bounds)
+
+    # Map the unframed 688 px centre onto the sky. Fade only the narrow seam
+    # in the clouds so the original straight gold trim never reaches the tile.
+    $inner = [CroppedBitmap]::new($square, [Windows.Int32Rect]::new(40, 40, 688, 688))
+    $target = [Windows.Rect]::new(321, 327, 766, 766)
+    foreach ($angle in 0, 90) {
+        $mask = [LinearGradientBrush]::new([Colors]::Transparent, [Colors]::Transparent, $angle)
+        $mask.GradientStops.Add([GradientStop]::new([Colors]::White, 0.045))
+        $mask.GradientStops.Add([GradientStop]::new([Colors]::White, 0.955))
+        $ctx.PushOpacityMask($mask)
+    }
+    $ctx.DrawImage($inner, $target)
+    $ctx.Pop()
+    $ctx.Pop()
+    $ctx.Close()
+    $out = [RenderTargetBitmap]::new($bounds.Width, $bounds.Height, 96, 96, [PixelFormats]::Pbgra32)
+    $out.Render($visual)
+    return $out
 }
 
 function Get-IconBytes($frame, $encoder = [PngBitmapEncoder]::new()) {
@@ -45,19 +80,18 @@ function Get-IconBytes($frame, $encoder = [PngBitmapEncoder]::new()) {
 }
 
 function Write-PlatformIcon([string]$path, [byte[]]$bytes) {
-    if ($Check) {
-        if (![File]::Exists($path) -or ![Linq.Enumerable]::SequenceEqual([File]::ReadAllBytes($path), $bytes)) {
-            throw "Missing or outdated icon: $path"
-        }
+    if ([File]::Exists($path) -and [Linq.Enumerable]::SequenceEqual([File]::ReadAllBytes($path), $bytes)) {
         return
     }
+    if ($Check) { throw "Missing or outdated icon: $path" }
     [Directory]::CreateDirectory([Path]::GetDirectoryName($path)) | Out-Null
     [File]::WriteAllBytes($path, $bytes)
 }
 
 $android = Join-Path $PSScriptRoot '../../launcher/ports/android/res/drawable-xxxhdpi'
-# Keep the full artwork and the existing adaptive-icon safe area on Android.
-Write-PlatformIcon "$android/ic_launcher_foreground.png" (Get-IconBytes (Get-IconFrame 432 112))
+# Android masks the centre of a 108 dp layer. Keep the surrounding sky as bleed.
+$fullBleed = Get-SkyArtwork
+Write-PlatformIcon "$android/ic_launcher_foreground.png" (Get-IconBytes (Get-IconFrame 432 -Opaque -art $fullBleed))
 $standard = Get-IconBytes (Get-IconFrame 256)
 Write-PlatformIcon "$PSScriptRoot/openpal4.png" $standard
 $harmony = Join-Path $PSScriptRoot '../../game/ports/harmonyos/ohos-app'
@@ -67,7 +101,9 @@ if ([Directory]::Exists($harmony)) {
 Write-PlatformIcon "$PSScriptRoot/openpal4-ios.png" (Get-IconBytes (Get-IconFrame 1024 -Opaque))
 $jpeg = [JpegBitmapEncoder]::new()
 $jpeg.QualityLevel = 96
-Write-PlatformIcon "$PSScriptRoot/openpal4.jpg" (Get-IconBytes (Get-IconFrame 256 -Opaque -art $square) $jpeg)
+# Switch shows the entire tile, so frame the medallion without the adaptive bleed.
+$tile = [CroppedBitmap]::new($fullBleed, [Windows.Int32Rect]::new(288, 279, 832, 832))
+Write-PlatformIcon "$PSScriptRoot/openpal4.jpg" (Get-IconBytes (Get-IconFrame 256 -Opaque -art $tile) $jpeg)
 
 function Get-DesktopIconBytes([int]$size) {
     $artwork = if ($size -le 64) { $compact } else { $original }

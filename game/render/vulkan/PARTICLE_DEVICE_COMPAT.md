@@ -1,9 +1,10 @@
 # Android PTank device compatibility
 
-An Android report identifies `HBP-AL00` with Vulkan renderer `Maleoon 910`
-and a native crash in `libbishenggpucompiler_v200.so` compiling the instanced
-particle pipeline. For Android only, that exact renderer and either
-`HBP-AL00` or `HUAWEI HBP-AL00` model disable `SupportsParticleInstances()`.
+Android reports for `HBP-AL00` and `ALN-AL00` with Vulkan renderer `Maleoon 910`
+show the same first seven compiler frames in `libbishenggpucompiler_v200.so`
+during pipeline creation in Q01/N01 (story 10100), across two driver builds.
+For Android only, that exact renderer and either model (optionally prefixed
+with `HUAWEI `) disable `SupportsParticleInstances()`.
 The existing particle draw preparation expands the same sprites into ordinary
 triangle vertices. Other Android models, renderer strings and non-Android
 platforms retain instancing. The model property is read once per process and
