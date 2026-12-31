@@ -1,5 +1,6 @@
 """Publish one verified desktop/mobile/console catalog to CNB, GitHub and both OTA refs."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import cnb_release
 import promote_update as ota
 from release_assets import github_api, publish_page, verify_public
 from release_catalog import (VERSIONS, assemble, check, digest, index_path, manifests,
-                             page, plan, read_versions, url)
+                             page, plan, read_versions, reuse, valid, url)
 from release_git import CNB, GITHUB, HOSTS, git, ref_sha
 
 
@@ -61,6 +62,15 @@ def update_commit(parent, changes, tag):
                "commit-tree", root, "-p", parent, "-m", tag)
 
 
+def verify_batch(remote, items):
+    # Bound concurrent anonymous downloads; propagate every failure before promotion.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        checks = [pool.submit(verify_public, remote, info, path, raw_path=raw)
+                  for info, path, raw in items]
+        for future in checks:
+            future.result()
+
+
 def promote(heads, tag, changes):
     """One fast-forward per mirror, including the entire set of manifests."""
     parent = ota.newest([(head, None) for head in heads])
@@ -78,7 +88,7 @@ def promote(heads, tag, changes):
             for name, payload in changes.items():
                 f = Path(temp) / name
                 f.write_bytes(payload)
-                verify_public(remote, {}, f, raw_path="updates/" + name)
+            verify_batch(remote, [({}, Path(temp) / name, "updates/" + name) for name in changes])
     return commit
 
 
@@ -96,7 +106,8 @@ def make_latest(remote, tag, source, title, files):
     payload = {"make_latest": "true"}
     if remote == CNB:
         client.request("PATCH", cnb_release.API + path, data=encode(payload), headers={
-            "Authorization": "Bearer " + client.token, "Content-Type": "application/json"})
+            "Authorization": "Bearer " + client.token, "Accept": "application/json",
+            "Content-Type": "application/json"})
     else:
         github_api(path, method="PATCH", payload=payload)
     check(get("releases/latest")["tag_name"] == tag, "Latest release not visible")
@@ -106,8 +117,21 @@ def stage(catalog, inputs, output, previous, head):
     tag = "R" + str(catalog["release"])
     changes = {name: encode(info) for name, info in manifests(catalog).items()}
     check(all(len(x) <= 4096 for x in changes.values()), "Manifest too large")
-    changes["release.json"] = encode(catalog)
     files = [output / record["file"] for record in catalog["artifacts"]]
+    notice = output / "NVK-NOTICE.md"
+    if previous and previous["ports"]["switch"] == catalog["ports"]["switch"] and previous["core"] == catalog["core"]:
+        metadata = previous["switchNotice"]
+        reuse(metadata, notice)
+    else:
+        source = inputs / "switch" / notice.name
+        check(not source.is_symlink() and 0 < source.stat().st_size <= 1 << 20, "Invalid NVK notice")
+        metadata = dict(origin=catalog["release"], size=source.stat().st_size, sha256=digest(source))
+        if not notice.exists():
+            notice.write_bytes(source.read_bytes())
+    check(valid(notice, metadata), "NVK notice differs")
+    catalog["switchNotice"] = metadata
+    files.append(notice)
+    changes["release.json"] = encode(catalog)
     # Preserve the iOS subscription metadata, changing only the validated package URL.
     ios = changes["ios-release.json"]
     if previous and catalog["ports"]["ios"] == previous["ports"]["ios"] and catalog["core"] == previous["core"]:
@@ -166,20 +190,22 @@ def publish(inputs, output, sha, live=False):
     if not live:
         return catalog
     if previous is None:
+        bridges = []
         for channel in ota.PORTS:
             info = json.loads(changes[channel + ".json"])
             path = inputs / channel / info["file"]
             for remote in HOSTS:
                 check(ref_sha(remote, "refs/tags/" + info["tag"]) == sha, "Missing legacy bridge")
-                verify_public(remote, info, path)
+            bridges.append((info, path, None))
+        for remote in HOSTS:
+            verify_batch(remote, bridges)
     for remote in HOSTS:
         title, body = page(remote, catalog)
         if not ref_sha(remote, ref):
             git("push", "--no-follow-tags", remote, f"{sha}:{ref}", remote=remote)
         check(ref_sha(remote, ref) == sha, "Wrong release tag")
         publish_page(remote, sha, tag, title, body, files)
-        for file in files:
-            verify_public(remote, {"tag": tag}, file)
+        verify_batch(remote, [({"tag": tag}, file, None) for file in files])
     for remote in HOSTS:
         make_latest(remote, tag, sha, title, files)
     print("Verified OTA commit:", promote(heads, tag, changes))

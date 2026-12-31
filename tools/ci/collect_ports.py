@@ -307,6 +307,10 @@ def download_artifact(artifact, run, sha, cache):
     expected = artifact["digest"].removeprefix("sha256:")
     if file_sha(path) != expected:
         fail("GitHub artifact digest mismatch")
+    # upload-artifact v7 with archive:false returns the exact file, even
+    # through the /zip API. Do not unpack the signed app as an artifact ZIP.
+    if run["path"] in (CHANNELS["ios"], CHANNELS["macos-arm64"]):
+        return {artifact["name"]: path.read_bytes()}
     return artifact_files(path.read_bytes())
 
 
@@ -447,7 +451,7 @@ def locate_sdk_tool(name):
                           key=lambda item: tuple(int(p) if p.isdigit() else -1 for p in item.name.split(".")),
                           reverse=True)
         for directory in versions:
-            for candidate_name in (name + ".exe", name):
+            for candidate_name in (name + ".exe", name + ".bat", name):
                 candidate = directory / candidate_name
                 if candidate.is_file():
                     return candidate

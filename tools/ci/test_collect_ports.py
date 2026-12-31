@@ -6,6 +6,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import collect_ports as collector
@@ -44,6 +45,18 @@ class CollectPortsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collector.verify_sums({"package.zip": payload, "extra": b"x",
                                    "SHA256SUMS.txt": sums})
+
+    def test_apple_no_archive_download_is_already_the_file(self):
+        sha = "b"*40
+        run = {"id": 123, "path": collector.CHANNELS["ios"]}
+        for name, raw in (("ios.json", b'{"tag":"R1"}'), ("test.ipa", b"PK-content")):
+            item = {"id": 5, "name": name, "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+                    "size_in_bytes": len(raw), "workflow_run": {"head_sha": sha, "id": 123}}
+            def fetch(command, **kwargs):
+                kwargs["stdout"].write(raw)
+                return collector.subprocess.CompletedProcess(command, 0)
+            with tempfile.TemporaryDirectory() as tmp, patch.object(collector.subprocess, "run", side_effect=fetch):
+                self.assertEqual(collector.download_artifact(item, run, sha, Path(tmp)), {name: raw})
 
     def test_workflow_and_artifact_provenance_are_sha_bound(self):
         sha = "a" * 40

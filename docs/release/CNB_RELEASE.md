@@ -11,7 +11,7 @@
   不修改旧文件的内置版本，不从历史 Actions 临时包猜测旧版本。普通源码 CI 不等于正式发布。
 - 两站标签均为 R数字；包名为 OpenPAL4-系统-架构[-类型]-C内核-P移植.ext，x64 表示 x86_64，arm64 表示 AArch64。
   Windows/Linux/macOS 各两种架构，Android 正式 APK、iOS 自签 IPA、HarmonyOS 自签 HAP、
-  Switch HOME NSP 及 hbmenu NRO，共 11 个安装包。另有 SHA256SUMS.txt、release.json 和 altstore.json。
+  Switch HOME NSP 及 hbmenu NRO，共 11 个安装包。另有 SHA256SUMS.txt、release.json、altstore.json 和 Switch 许可 NVK-NOTICE.md。
 - R1 是旧协议的最后一跳。原九个 updates/<channel>.json 保留指向 0.2.6 的旧标签和旧包名，
   旧客户端先升级到 R1；新客户端读取 updates/<channel>-release.json。不要删除旧标签、覆盖同名文件、
   把旧清单直接改成 R 标签，或再运行旧单平台发布命令代替整期发布。

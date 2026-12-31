@@ -1,4 +1,3 @@
-import copy
 import io
 import json
 from pathlib import Path
@@ -10,6 +9,7 @@ from unittest.mock import Mock, patch
 import release_catalog as rc
 import publish_release as publish
 import desktop_arm64
+import release_pipeline
 from release_git import CNB, GITHUB
 
 
@@ -22,6 +22,33 @@ class CatalogTests(unittest.TestCase):
         shutil.copytree(rc.VERSIONS, self.v)
         (self.v / "release.txt").write_text("1", encoding="ascii")
         self.original = rc.read_versions(self.v)
+
+    def test_cnb_latest_requests_json_and_checks_inventory(self):
+        page = dict(id="123", name="Release", body="a"*40, draft=False, prerelease=False, assets=[])
+        with patch.object(publish, "os", Mock(environ={"CNB_TOKEN": "test"})), patch.object(
+                publish.cnb_release, "Client") as client:
+            server = client.return_value
+            server.token = "test"
+            server.api.side_effect = [page, {"tag_name": "R1"}, page]
+            publish.make_latest(CNB, "R1", "a"*40, "Release", [])
+            args, kwargs = server.request.call_args
+            self.assertEqual(args, ("PATCH", publish.cnb_release.API + "releases/123"))
+            self.assertEqual(kwargs["headers"]["Accept"], "application/json")
+            self.assertEqual(json.loads(kwargs["data"]), {"make_latest": "true"})
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                publish.make_latest(CNB, "R1", "a"*40, "Release", [self.v / "release.txt"])
+            server.request.assert_called_once()
+
+    def test_batch_checks_every_file_and_propagates_errors(self):
+        items = [({}, self.root / str(i), "updates/" + str(i)) for i in range(5)]
+        with patch.object(publish, "verify_public") as verify:
+            publish.verify_batch(CNB, items)
+            self.assertEqual(verify.call_count, len(items))
+            for info, path, raw in items:
+                verify.assert_any_call(CNB, info, path, raw_path=raw)
+            verify.side_effect = RuntimeError("mismatch")
+            with self.assertRaisesRegex(RuntimeError, "mismatch"):
+                publish.verify_batch(GITHUB, items)
 
     def test_port_only_and_core_only(self):
         self.assertEqual(rc.cut(ports=[("windows", "9.0.0")], root=self.v), ["windows"])
@@ -45,6 +72,14 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.cut(ports=[("linux", "0.0.0")], root=self.v)
         self.assertEqual(self.original, rc.read_versions(self.v))
+
+    def test_automatic_wait_respects_port_selection(self):
+        self.assertEqual(release_pipeline.required_workflows(["android"]),
+            {".github/workflows/portable-host.yml", ".github/workflows/vk-android.yml"})
+        self.assertEqual(release_pipeline.required_workflows(["windows"]),
+            {".github/workflows/portable-host.yml", ".github/workflows/vk-windows.yml",
+             ".github/workflows/vk-desktop-arm64.yml"})
+        self.assertEqual(len(release_pipeline.required_workflows(rc.PORTS)), 9)
 
     def test_desktop_filter(self):
         for port in ("linux", "windows"):
